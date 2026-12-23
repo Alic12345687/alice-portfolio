@@ -1,111 +1,120 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { Sparkle } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { CarFront, LockKeyhole, Utensils } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
+import { useMotionPreferences } from "../context/MotionContext";
+import StoryCat from "./StoryCat";
+import { useReveal } from "./useReveal";
+
+const projects = [
+  {
+    key: "restaurant",
+    title: "Restaurant Web Application",
+    category: "WEB APP",
+    description: {
+      en: "A restaurant management web application using Node.js and PostgreSQL, with a focus on backend logic and practical workflows.",
+      lo: "ເວັບແອັບຈັດການຮ້ານອາຫານທີ່ໃຊ້ Node.js ແລະ PostgreSQL ໂດຍເນັ້ນ backend logic ແລະ workflow ທີ່ໃຊ້ງານໄດ້ຈິງ.",
+    },
+    technologies: ["Node.js", "PostgreSQL", "GitHub"],
+  },
+  {
+    key: "lock",
+    title: "RFID Door Lock",
+    category: "HARDWARE / RFID",
+    description: {
+      en: "An Arduino access-control system using RFID card registration, verification, and door unlocking.",
+      lo: "ລະບົບຄວບຄຸມການເຂົ້າອອກດ້ວຍ Arduino ແລະ RFID ສຳລັບລົງທະບຽນ, ກວດສອບ ແລະປົດລັອກປະຕູ.",
+    },
+    technologies: ["Arduino", "RFID", "Access control"],
+  },
+  {
+    key: "car",
+    title: "Bluetooth RC Car",
+    category: "ROBOTICS / BLUETOOTH",
+    description: {
+      en: "A remote-controlled vehicle powered by Arduino and paired with a Bluetooth module and mobile app.",
+      lo: "ລົດບັງຄັບທີ່ໃຊ້ Arduino ເຊື່ອມຕໍ່ກັບ Bluetooth module ແລະ mobile app.",
+    },
+    technologies: ["Arduino", "Bluetooth", "Mobile app"],
+  },
+] as const;
 
 export default function Projects() {
   const { language } = useLanguage();
-  const projects = [
-    {
-      title: "Restaurant Web App",
-      tag: "Web Application",
-      note:
-        language === "lo"
-          ? "ພັດທະນາ web app ສຳລັບການຈັດການຮ້ານອາຫານ ໂດຍເນັ້ນ backend logic ແລະ workflow ທີ່ນຳໄປໃຊ້ງານໄດ້ຈິງ."
-          : "A restaurant management web app focused on clear backend logic and practical management workflows.",
-      chips: ["Node.js", "PostgreSQL", "GitHub"],
-    },
-    {
-      title: "Smart Door Lock",
-      tag: "IoT / Embedded Systems",
-      note:
-        language === "lo"
-          ? "ລະບົບລົງທະບຽນ ແລະກວດສອບ RFID card ເພື່ອປົດລັອກປະຕູຜ່ານ Arduino."
-          : "RFID card registration and verification connected to secure door-unlocking logic on Arduino.",
-      chips: ["Arduino", "RFID", "Access control"],
-    },
-    {
-      title: "Smartphone RC Car",
-      tag: "IoT / Robotics",
-      note:
-        language === "lo"
-          ? "ລົດຄວບຄຸມຜ່ານ mobile app ດ້ວຍ Bluetooth ສຳລັບທິດທາງ ແລະຄວາມໄວແບບ real time."
-          : "A mobile-controlled vehicle with real-time direction and speed control over Bluetooth.",
-      chips: ["Arduino", "Bluetooth", "Mobile control"],
-    },
-  ];
+  const { shouldAnimate } = useMotionPreferences();
+  const prefersReducedMotion = useReducedMotion();
+  const animate = shouldAnimate && !prefersReducedMotion;
+  const headingReveal = useReveal(0, 16);
+  const isLao = language === "lo";
 
   return (
-    <section id="work" className="section-band work-band">
-      <div className="section-shell">
-        <div className="section-heading split-heading">
-          <div>
-            <p className="section-kicker">
-              01 - {language === "lo" ? "ຜົນງານທີ່ເລືອກ" : "Selected Work"}
-            </p>
-            <h2>
-              {language === "lo"
-                ? "ຈາກໄອເດຍ ສູ່ສິ່ງທີ່ໃຊ້ງານໄດ້."
-                : "From an idea to something useful."}
-            </h2>
-          </div>
+    <section id="work" className="v3-section v3-projects" aria-labelledby="v3-projects-title">
+      <div className="v3-section-shell">
+        <motion.div className="v3-section-heading" {...headingReveal}>
+          <p className="v3-eyebrow">{isLao ? "ຜົນງານທີ່ເລືອກ" : "Selected projects"}</p>
+          <h2 id="v3-projects-title">
+            {isLao ? <>ຈາກແນວຄິດສູ່<br /><em>ລະບົບທີ່ໃຊ້ງານໄດ້</em></> : <>From ideas to <em>useful systems</em>.</>}
+          </h2>
           <p>
-            {language === "lo"
-              ? "ຜົນງານດ້ານ web development, IoT ແລະລະບົບທີ່ເນັ້ນການໃຊ້ງານຈິງ."
-              : "A selection of academic and personal projects across web development and connected devices."}
+            {isLao
+              ? "ຜົນງານດ້ານ web development ແລະ connected devices."
+              : "Academic and personal work across web development and connected devices."}
           </p>
-        </div>
+        </motion.div>
 
-        <div className="project-grid">
+        <div className="v3-project-grid">
           {projects.map((project, index) => (
             <motion.article
-              key={project.title}
-              initial={{ opacity: 0, y: 34 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.25 }}
-              transition={{ duration: 0.5, delay: index * 0.07 }}
-              className={index === 0 ? "project-card featured" : "project-card"}
+              key={project.key}
+              className="v3-project-card"
+              initial={animate ? { opacity: 0, y: 18 } : false}
+              whileInView={animate ? { opacity: 1, y: 0 } : undefined}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{ duration: 0.46, delay: Math.min(index * 0.055, 0.11), ease: [0.16, 1, 0.3, 1] }}
             >
-              <div className="project-meta">
-                <span>{String(index + 1).padStart(2, "0")}</span>
-                <span>{project.tag}</span>
+              <div className={`v3-project-cover v3-cover-${project.key}`} aria-hidden="true">
+                {project.key === "restaurant" && (
+                  <>
+                    <span className="v3-cover-table">Table<br />for two.</span>
+                    <span className="v3-cover-plate"><Utensils size={30} strokeWidth={1.2} /></span>
+                  </>
+                )}
+                {project.key === "lock" && (
+                  <span className="v3-cover-lock-panel">
+                    <LockKeyhole size={42} strokeWidth={1.45} />
+                    <strong>RFID</strong>
+                    <small>ACCESS CONTROL</small>
+                  </span>
+                )}
+                {project.key === "car" && (
+                  <>
+                    <span className="v3-cover-car-title">RC <i>{"// DRIVE"}</i></span>
+                    <CarFront className="v3-cover-car-icon" size={96} strokeWidth={1.3} />
+                  </>
+                )}
               </div>
-              <div className="project-body">
+              <div className="v3-project-info">
+                <div className="v3-project-meta">
+                  <span>{project.category}</span>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                </div>
                 <h3>{project.title}</h3>
-                <p>{project.note}</p>
-              </div>
-              <div className="chip-row">
-                {project.chips.map((chip) => (
-                  <span key={chip}>{chip}</span>
-                ))}
+                <p>{project.description[isLao ? "lo" : "en"]}</p>
+                <ul className="v3-project-tags" aria-label={isLao ? "ເຕັກໂນໂລຊີ" : "Technologies"}>
+                  {project.technologies.map((technology) => <li key={technology}>{technology}</li>)}
+                </ul>
               </div>
             </motion.article>
           ))}
         </div>
-
-        <div className="project-data-note">
-          {language === "lo"
-            ? "ຍັງບໍ່ມີຮູບຜົນງານ ຫຼື URL ຂອງ Live Demo / GitHub / ວິດີໂອ ໃນໂປຣເຈັກນີ້, ຈຶ່ງບໍ່ໄດ້ໃສ່ປຸ່ມຫຼືຮູບປອມ."
-            : "No real project screenshots or Live Demo / GitHub / video URLs were found in this project, so these cards avoid fake media and placeholder buttons."}
-        </div>
-
-        <div className="ai-note">
-          <div className="ai-icon">
-            <Sparkle size={24} />
-          </div>
-          <h3>
-            {language === "lo"
-              ? "ມີ AI ຊ່ວຍຄິດ. ມີການ iterate ຢ່າງຕັ້ງໃຈ."
-              : "A little help from AI. A lot of thoughtful iteration."}
-          </h3>
-          <p>
-            {language === "lo"
-              ? "ຂ້ອຍໃຊ້ Gemini ແລະ Claude ໃນ workflow ເພື່ອ debug, ສຳຫຼວດໂຄງສ້າງ, ແລະມອງບັນຫາຈາກອີກມຸມ."
-              : "I use Gemini and Claude in my workflow to work through bugs, explore structure, and approach problems from a different angle."}
-          </p>
-        </div>
+        <p className="v3-project-note">
+          {isLao
+            ? "ຮູບປະກອບໂຄງການເປັນພາບສະໄຕລ໌ປະກອບ; ບໍ່ມີຮູບພາບໜ້າຈໍໂຄງການຈິງຢູ່ໃນ repository."
+            : "The cover art is illustrative; no verified project screenshots are in the repository."}
+        </p>
       </div>
+      <StoryCat src="/portfolio/cat-blep.webp" className="v3-cat-blep" delay={0.08} />
     </section>
   );
 }

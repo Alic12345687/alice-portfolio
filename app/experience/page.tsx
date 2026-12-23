@@ -1,7 +1,28 @@
 // app/experience/page.tsx
 import fs from "fs";
 import path from "path";
+import type { Metadata } from "next";
 import ExperienceClient from "./ExperienceClient";
+
+export const metadata: Metadata = {
+  title: "Education & Experience",
+  description:
+    "Education and verified background for Sikunya Phommavanh (ALIC), a Computer Science student interested in backend development and web systems.",
+  alternates: {
+    canonical: "/experience",
+  },
+  openGraph: {
+    url: "/experience",
+    title: "Education & Experience | Sikunya Phommavanh (ALIC)",
+    description:
+      "Education and verified background for Sikunya Phommavanh (ALIC), a Computer Science student interested in backend development and web systems.",
+  },
+  twitter: {
+    title: "Education & Experience | Sikunya Phommavanh (ALIC)",
+    description:
+      "Education and verified background for Sikunya Phommavanh (ALIC), a Computer Science student interested in backend development and web systems.",
+  },
+};
 
 export interface ExperienceItem {
   id: string;
@@ -14,7 +35,7 @@ export interface ExperienceItem {
 function parseExperienceMdx(raw: string): ExperienceItem[] {
   // Split entries by the "---" divider
   const rawEntries = raw
-    .split(/\n---\n/)
+    .split(/\r?\n---\r?\n/)
     .map((entry) => entry.trim())
     .filter(Boolean);
 

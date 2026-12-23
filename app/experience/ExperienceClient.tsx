@@ -1,91 +1,82 @@
-// app/experience/ExperienceClient.tsx
 "use client";
 
 import { motion } from "framer-motion";
 import { useLanguage } from "../context/LanguageContext";
+import { useReveal } from "../components/useReveal";
 import type { ExperienceItem } from "./page";
 
 interface ExperienceClientProps {
   experiences: ExperienceItem[];
+  includeEducation?: boolean;
 }
 
 export default function ExperienceClient({
   experiences,
+  includeEducation = true,
 }: ExperienceClientProps) {
   const { language } = useLanguage();
-  const education = experiences.slice(0, 2);
+  const isLao = language === "lo";
+  const reveal = useReveal(0, 14);
+  const education = experiences.filter((item) => /student/i.test(item.title)).slice(0, 2);
 
   return (
-    <section id="experience" className="section-band experience-band">
-      <div className="section-shell experience-grid">
-        <div className="section-heading sticky-heading">
-          <p className="section-kicker">
-            03 - {language === "lo" ? "ການສຶກສາ ແລະ ເສັ້ນທາງ" : "Education & Path"}
-          </p>
-          <h2>
-            {language === "lo" ? (
-              <>
-                ຮຽນຮູ້ສະເໝີ.
-                <br />
-                ສ້າງສະເໝີ.
-              </>
-            ) : (
-              <>
-                Always learning.
-                <br />
-                Always building.
-              </>
-            )}
+    <section id="experience" className="v3-section v3-experience" aria-labelledby="v3-experience-title">
+      <div className="v3-section-shell">
+        <motion.div className="v3-section-heading" {...reveal}>
+          <p className="v3-eyebrow">{isLao ? "ປະສົບການ" : "Experience"}</p>
+          <h2 id="v3-experience-title">
+            {includeEducation
+              ? (isLao ? <>ການສຶກສາ ແລະ <em>ປະສົບການ</em></> : <>Education &amp; <em>experience</em></>)
+              : (isLao ? <>ກຳລັງຮຽນຮູ້. <em>ກຳລັງສ້າງ.</em></> : <>Always learning. <em>Always building.</em></>)}
           </h2>
-        </div>
+        </motion.div>
 
-        <div className="timeline-list">
-          <div className="timeline-group-label">Education</div>
-          {education.map((exp, index) => (
-            <TimelineCard key={exp.id} exp={exp} index={index} />
-          ))}
-
-          <div className="experience-confirmation-card">
-            <span>Experience</span>
-            <h3>
-              {language === "lo"
-                ? "ລາຍລະອຽດການຝຶກງານຍັງຕ້ອງຢືນຢັນ"
-                : "Internship details need confirmation"}
-            </h3>
-            <p>
-              {language === "lo"
-                ? "ໃນໄຟລ໌ຂໍ້ມູນມີຄຳວ່າ Backend Developer Intern ຢູ່ຮ່ວມກັບ Soutsaka Institute of Technology, ແຕ່ບໍ່ພົບຊື່ບໍລິສັດ ຫຼືຊ່ວງເວລາຝຶກງານທີ່ຢືນຢັນໄດ້. ເວັບຈຶ່ງສະແດງຂໍ້ມູນນັກສຶກສາທີ່ມີຢູ່ກ່ອນ."
-                : "The source file mentions Backend Developer Intern alongside Soutsaka Institute of Technology, but it does not include a confirmed company name or internship period. This site therefore shows the verified student information first."}
-            </p>
+        {includeEducation && (
+          <div className="v3-experience-education">
+            {education.map((item, index) => (
+              <EducationRecord key={item.id} item={item} index={index} isLao={isLao} />
+            ))}
           </div>
-        </div>
+        )}
+
+        <motion.aside className="v3-experience-note" {...useReveal(0.08, 12)}>
+          <span className="v3-experience-label">{isLao ? "ລາຍລະອຽດທີ່ລໍຢືນຢັນ" : "Details awaiting confirmation"}</span>
+          <h3>
+            {isLao
+              ? "ຂໍ້ມູນການຝຶກງານຍັງບໍ່ຄົບຖ້ວນ"
+              : "Internship details need confirmation"}
+          </h3>
+          <p>
+            {isLao
+              ? "ແຫຼ່ງຂໍ້ມູນກ່າວເຖິງຕຳແໜ່ງ Backend Developer Intern ຄຽງຄູ່ກັບ Soutsaka Institute of Technology, ແຕ່ບໍ່ມີຊື່ນາຍຈ້າງ ຫຼືໄລຍະຝຶກງານແຍກຕ່າງຫາກທີ່ຢືນຢັນໄດ້. ຈຶ່ງບໍ່ສະແດງຕຳແໜ່ງນີ້ເປັນປະສົບການທີ່ຢືນຢັນແລ້ວ."
+              : "The source lists a Backend Developer Intern title alongside Soutsaka Institute of Technology, but gives no separate employer or internship period. The role is not presented as confirmed work experience."}
+          </p>
+        </motion.aside>
       </div>
     </section>
   );
 }
 
-function TimelineCard({
-  exp,
-  index,
-}: {
-  exp: ExperienceItem;
-  index: number;
-}) {
+function EducationRecord({ item, index, isLao }: { item: ExperienceItem; index: number; isLao: boolean }) {
+  const reveal = useReveal(index * 0.05, 12);
+  const isComputerScience = /computer science/i.test(item.title);
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 34 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.25 }}
-      transition={{ duration: 0.5, delay: index * 0.07, ease: "easeOut" }}
-      className="timeline-card"
-    >
-      <div className="timeline-meta">
-        <span>{exp.period}</span>
-        {index === 0 && <strong>Ongoing</strong>}
+    <motion.article className="v3-experience-record" {...reveal}>
+      <div className="v3-experience-meta">
+        <span>{item.period}</span>
+        <span>{isLao ? "ການສຶກສາ" : "Education"}</span>
       </div>
-      <h3>{exp.title.replace(" / Backend Developer Intern", "")}</h3>
-      <h4>{exp.company}</h4>
-      <p>{exp.description}</p>
+      <h3>
+        {isComputerScience
+          ? (isLao ? "ນັກສຶກສາ Computer Science" : "Computer Science Student")
+          : (isLao ? "ນັກສຶກສາພາສາອັງກິດ" : "English Language Student")}
+      </h3>
+      <p className="v3-experience-institution">{item.company}</p>
+      <p>
+        {isComputerScience
+          ? (isLao ? "ສົນໃຈການພັດທະນາ backend, software engineering ແລະການສ້າງລະບົບທີ່ໃຊ້ງານໄດ້ຈິງ." : "Studying Computer Science with interests in backend development, software engineering, and reliable systems.")
+          : (isLao ? "ຮຽນພາສາອັງກິດຄວບຄູ່ກັບວຽກດ້ານເຕັກນິກ ເພື່ອພັດທະນາການສື່ສານ ແລະການຮ່ວມມື." : "Studying English alongside technical work to improve communication and collaboration.")}
+      </p>
     </motion.article>
   );
 }

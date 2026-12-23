@@ -1,29 +1,44 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Noto_Sans_Lao } from "next/font/google";
 import "./globals.css";
+import "./preview-v3.css";
 import { LanguageProvider } from "./context/LanguageContext";
 import { MotionProvider } from "./context/MotionContext";
-import { ThemeProvider } from "./context/ThemeContext";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-const notoSansLao = Noto_Sans_Lao({
-  variable: "--font-noto-sans-lao",
-  subsets: ["lao"],
-  display: "swap",
-});
 
 export const metadata: Metadata = {
-  title: "Alic Portfolio",
-  description: "Minimal, formal portfolio site for Alic",
+  metadataBase: new URL("https://www.liccy.site"),
+  title: "Sikunya Phommavanh (ALIC) — Developer Portfolio",
+  description:
+    "Portfolio of Sikunya Phommavanh (ALIC), a Computer Science student interested in backend development and web systems.",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "ALIC — Sikunya Phommavanh",
+    title: "Sikunya Phommavanh (ALIC) — Developer Portfolio",
+    description:
+      "Computer Science student interested in backend development and web systems.",
+    images: [
+      {
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
+        alt: "ALIC — Sikunya Phommavanh, Computer Science student interested in backend development and web systems.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Sikunya Phommavanh (ALIC) — Developer Portfolio",
+    description:
+      "Computer Science student interested in backend development and web systems.",
+    images: ["/opengraph-image"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
   icons: {
     icon: [
       { url: "/favicon.ico" },
@@ -42,14 +57,30 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${notoSansLao.variable} h-full antialiased`}
+      className="h-full antialiased"
     >
       <body className="min-h-full flex flex-col">
-        <ThemeProvider>
-          <MotionProvider>
-            <LanguageProvider>{children}</LanguageProvider>
-          </MotionProvider>
-        </ThemeProvider>
+        <MotionProvider>
+          <LanguageProvider>
+            <script
+              type="application/ld+json"
+              dangerouslySetInnerHTML={{
+                __html: JSON.stringify({
+                  "@context": "https://schema.org",
+                  "@type": "Person",
+                  name: "Sikunya Phommavanh",
+                  alternateName: "ALIC",
+                  url: "https://www.liccy.site/",
+                  image: "https://www.liccy.site/portfolio/alic-portrait.webp",
+                  description:
+                    "Computer Science student interested in backend development and web systems.",
+                  knowsAbout: ["Backend development", "Web systems", "Computer Science"],
+                }),
+              }}
+            />
+            {children}
+          </LanguageProvider>
+        </MotionProvider>
       </body>
     </html>
   );

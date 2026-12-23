@@ -1,219 +1,164 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
-import { Pause, Play } from "lucide-react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import type { PointerEvent } from "react";
-import { useRef } from "react";
-import {
-  SiNextdotjs,
-  SiNodedotjs,
-  SiPostgresql,
-  SiReact,
-  SiTypescript,
-} from "react-icons/si";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SiGithub, SiNodedotjs, SiPostgresql, SiReact } from "react-icons/si";
 import { useLanguage } from "../context/LanguageContext";
 import { useMotionPreferences } from "../context/MotionContext";
+import StoryCat from "./StoryCat";
 
-const stack = [
-  { name: "Next.js", icon: SiNextdotjs, color: "#000000", className: "tech-next" },
-  { name: "TypeScript", icon: SiTypescript, color: "#3178c6", className: "tech-ts" },
-  { name: "React", icon: SiReact, color: "#18b6f6", className: "tech-react" },
-  { name: "Node.js", icon: SiNodedotjs, color: "#339933", className: "tech-node" },
-  { name: "PostgreSQL", icon: SiPostgresql, color: "#336791", className: "tech-pg" },
-];
+const Credential3DScene = dynamic(() => import("./Credential3DScene"), {
+  ssr: false,
+  loading: () => null,
+});
 
-const revealItem = {
-  hidden: { opacity: 0, y: 26 },
-  show: { opacity: 1, y: 0 },
-};
+// Keep the existing scene available for Phase 6; the V3 CSS flip remains the
+// active fallback while the reported Rapier interaction stalls are unresolved.
+const INTERACTIVE_CREDENTIAL_ENABLED = false;
 
-export default function Hero({ introReady = true }: { introReady?: boolean }) {
+function CredentialCardFallback() {
   const { language } = useLanguage();
-  const { motionEnabled, shouldAnimate, toggleMotion } = useMotionPreferences();
-  const prefersReducedMotion = useReducedMotion();
-  const heroRef = useRef<HTMLElement>(null);
-  const frameRef = useRef<number | null>(null);
-  const targetRef = useRef({ x: 0, y: 0 });
-  const motionAllowed = shouldAnimate && !prefersReducedMotion;
-
-  function applyPointerGlow() {
-    frameRef.current = null;
-    const hero = heroRef.current;
-    if (!hero) return;
-    hero.style.setProperty("--hero-glow-x", `${targetRef.current.x}px`);
-    hero.style.setProperty("--hero-glow-y", `${targetRef.current.y}px`);
-  }
-
-  function handlePointerMove(event: PointerEvent<HTMLElement>) {
-    if (!shouldAnimate || event.pointerType === "touch") return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    targetRef.current = {
-      x: ((event.clientX - rect.left) / rect.width - 0.5) * 34,
-      y: ((event.clientY - rect.top) / rect.height - 0.5) * 24,
-    };
-    if (frameRef.current === null) {
-      frameRef.current = requestAnimationFrame(applyPointerGlow);
-    }
-  }
-
-  function resetPointer() {
-    targetRef.current = { x: 0, y: 0 };
-    if (frameRef.current === null) {
-      frameRef.current = requestAnimationFrame(applyPointerGlow);
-    }
-  }
+  const [flipped, setFlipped] = useState(false);
+  const isLao = language === "lo";
 
   return (
-    <section
-      ref={heroRef}
-      className="hero-section"
-      onPointerMove={handlePointerMove}
-      onPointerLeave={resetPointer}
-    >
-      <div className="hero-ambient" aria-hidden="true" />
-      <div className="section-shell hero-grid">
-        <motion.div
-          className="hero-copy"
-          initial={motionAllowed ? "hidden" : false}
-          animate={introReady ? "show" : "hidden"}
-          transition={{ staggerChildren: motionAllowed ? 0.1 : 0 }}
-        >
-          <motion.p
-            className="availability-pill"
-            variants={revealItem}
-            transition={{ duration: motionAllowed ? 0.45 : 0, ease: "easeOut" }}
-          >
-            <span />
-            {language === "lo"
-              ? "ພ້ອມຮັບຝຶກງານ ແລະ ວຽກ junior"
-              : "Open to internships & junior roles"}
-          </motion.p>
-
-          <motion.h1
-            id="portfolio-title"
-            tabIndex={-1}
-            className="hero-title"
-            variants={revealItem}
-            transition={{ duration: motionAllowed ? 0.48 : 0, ease: "easeOut" }}
-          >
-            {language === "lo" ? (
-              <>
-                ຄິດເປັນລະບົບ.
-                <span>ສ້າງໃຫ້ໃຊ້ງານງ່າຍ.</span>
-              </>
-            ) : (
-              <>
-                Thoughtful code.
-                <span>Practical systems.</span>
-              </>
-            )}
-          </motion.h1>
-
-          <motion.div
-            className="hero-intro"
-            variants={revealItem}
-            transition={{ duration: motionAllowed ? 0.46 : 0, ease: "easeOut" }}
-          >
-            <h2>{language === "lo" ? "ສະບາຍດີ, ຂ້ອຍແມ່ນ Alic." : "Hi, I'm Alic."}</h2>
-            <p>
-              {language === "lo"
-                ? "Sikunya Phommavanh — ນັກສຶກສາ Computer Science ທີ່ສົນໃຈ backend ແລະລະບົບ web ຢູ່ວຽງຈັນ, ລາວ."
-                : "Sikunya Phommavanh — a Computer Science student interested in backend development and web systems in Vientiane, Laos."}
-            </p>
-          </motion.div>
-
-          <motion.div
-            className="hero-actions"
-            variants={revealItem}
-            transition={{ duration: motionAllowed ? 0.46 : 0, ease: "easeOut" }}
-          >
-            <a href="#work" className="button-primary">
-              {language === "lo" ? "ເບິ່ງຜົນງານ" : "Explore my work"}
-            </a>
-            <a href="#contact" className="button-secondary">
-              {language === "lo" ? "ຕິດຕໍ່" : "Let's talk"}
-            </a>
-          </motion.div>
-
-          <button
-            type="button"
-            className="motion-toggle"
-            onClick={toggleMotion}
-            aria-pressed={!motionEnabled}
-          >
-            {motionEnabled ? <Pause size={15} /> : <Play size={15} />}
-            {motionEnabled
-              ? language === "lo"
-                ? "ຢຸດການເຄື່ອນໄຫວ"
-                : "Pause background motion"
-              : language === "lo"
-                ? "ເປີດການເຄື່ອນໄຫວ"
-                : "Start background motion"}
-          </button>
-        </motion.div>
-
-        <motion.div
-          className="profile-stage"
-          initial={motionAllowed ? { opacity: 0, y: 28 } : false}
-          animate={{ opacity: introReady ? 1 : 0, y: introReady ? 0 : 28 }}
-          transition={{
-            duration: motionAllowed ? 0.52 : 0,
-            delay: motionAllowed ? 0.42 : 0,
-            ease: "easeOut",
-          }}
-        >
-          <div className="profile-card">
-            <div className="profile-card-top">
-              <span>Sikunya Phommavanh</span>
-              <span>VTE / Lao</span>
-            </div>
+    <div className="v3-credential-rig">
+      <span className="v3-credential-lanyard" aria-hidden="true">
+        <span>ALIC /// ALIC /// ALIC /// ALIC</span>
+      </span>
+      <span className="v3-credential-clasp" aria-hidden="true" />
+      <button
+        type="button"
+        className={`v3-credential-button${flipped ? " is-flipped" : ""}`}
+        aria-label={flipped
+          ? (isLao ? "ສະແດງດ້ານໜ້າຂອງບັດ" : "Show credential front")
+          : (isLao ? "ສະແດງດ້ານຫຼັງຂອງບັດ" : "Show credential back")}
+        aria-pressed={flipped}
+        onClick={() => setFlipped((value) => !value)}
+      >
+        <span className="v3-credential-card-inner">
+          <span className="v3-credential-face v3-credential-front" aria-hidden={flipped}>
             <Image
-              src="/alic.png"
-              alt="Portrait of Sikunya Phommavanh"
-              width={900}
-              height={1100}
+              src="/portfolio/ALIC-CARD-FRONT-optimized.webp"
+              alt=""
+              fill
+              sizes="(max-width: 700px) 220px, (max-width: 1200px) 300px, 360px"
               priority
-              className="profile-photo"
+              unoptimized
+              draggable={false}
             />
-            <div className="profile-card-bottom">
-              <span>
-                {language === "lo" ? "ນັກສຶກສາ Computer Science" : "Computer Science Student"}
-              </span>
-              <strong>SP.</strong>
-            </div>
-          </div>
+          </span>
+          <span className="v3-credential-face v3-credential-back" aria-hidden={!flipped}>
+            <span className="v3-card-back-logo">ALIC<span>®</span></span>
+            <span className="v3-card-back-title">Backend Developer</span>
+            <span className="v3-card-back-rule" aria-hidden="true" />
+            <span className="v3-card-back-tech" aria-label="Node.js, PostgreSQL, React, and GitHub">
+              <SiNodedotjs aria-hidden="true" />
+              <SiPostgresql aria-hidden="true" />
+              <SiReact aria-hidden="true" />
+              <SiGithub aria-hidden="true" />
+            </span>
+            <span className="v3-card-back-site">liccy.site</span>
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
 
-          <div className="floating-tech" aria-label="Technology stack">
-            {stack.map((item, index) => {
-              const Icon = item.icon;
-              return (
-                <motion.div
-                  key={item.name}
-                  className={`tech-reveal ${item.className}`}
-                  initial={motionAllowed ? { opacity: 0, y: 24 } : false}
-                  animate={{
-                    opacity: introReady ? 1 : 0,
-                    y: introReady ? 0 : 24,
-                  }}
-                  transition={{
-                    duration: motionAllowed ? 0.42 : 0,
-                    delay: motionAllowed ? 0.72 + index * 0.1 : 0,
-                    ease: "easeOut",
-                  }}
-                >
-                  <div className="tech-badge">
-                    <span>
-                      <Icon color={item.color} />
-                    </span>
-                    {item.name}
-                  </div>
-                </motion.div>
-              );
-            })}
+export default function Hero() {
+  const { language } = useLanguage();
+  const { shouldAnimate } = useMotionPreferences();
+  const heroRef = useRef<HTMLElement | null>(null);
+  const [isReducedMotion, setIsReducedMotion] = useState(true);
+  const [canRender3D, setCanRender3D] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+
+  useEffect(() => {
+    if (!INTERACTIVE_CREDENTIAL_ENABLED) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const smallScreen = window.matchMedia("(max-width: 1200px)");
+    const device = navigator as Navigator & { deviceMemory?: number };
+    const deviceIsLowPower =
+      (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) ||
+      (device.deviceMemory !== undefined && device.deviceMemory <= 4);
+
+    const hasWebGL = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+        context?.getExtension("WEBGL_lose_context")?.loseContext();
+        return Boolean(context);
+      } catch {
+        return false;
+      }
+    };
+
+    const updateCapability = () => {
+      const reduce = reducedMotion.matches;
+      setIsReducedMotion(reduce);
+      setCanRender3D(!reduce && !smallScreen.matches && !deviceIsLowPower && hasWebGL());
+      if (reduce || smallScreen.matches || deviceIsLowPower) setSceneReady(false);
+    };
+
+    updateCapability();
+    reducedMotion.addEventListener("change", updateCapability);
+    smallScreen.addEventListener("change", updateCapability);
+    return () => {
+      reducedMotion.removeEventListener("change", updateCapability);
+      smallScreen.removeEventListener("change", updateCapability);
+    };
+  }, []);
+
+  const handleSceneReady = useCallback(() => setSceneReady(true), []);
+  const useInteractiveCard = INTERACTIVE_CREDENTIAL_ENABLED && canRender3D && !isReducedMotion;
+  const isLao = language === "lo";
+
+  return (
+    <section id="home" ref={heroRef} className={`v3-hero${shouldAnimate ? " has-motion" : ""}`} aria-labelledby="portfolio-title">
+      <div className="v3-section-shell v3-hero-grid">
+        <div className="v3-hero-copy">
+          <p className="v3-eyebrow v3-hero-kicker">
+            {isLao ? "ALIC / ວຽງຈັນ, ລາວ" : "●  Vientiane, Laos"}
+          </p>
+          <h1 id="portfolio-title" tabIndex={-1} className="v3-hero-title">
+            <span>ALIC</span>
+            <span className="v3-hero-outline">BACKEND</span>
+          </h1>
+          <div className="v3-hero-intro">
+            <p className="v3-hero-name">Sikunya Phommavanh (ALIC)</p>
+            <p>
+              {isLao
+                ? "ນັກສຶກສາ Computer Science ທີ່ສົນໃຈການພັດທະນາ backend ແລະ web systems."
+                : "A Computer Science student interested in backend development and web systems."}
+            </p>
           </div>
-        </motion.div>
+          <div className="v3-hero-actions">
+            <a className="v3-button-primary" href="#work">
+              {isLao ? "ເບິ່ງຜົນງານ" : "Explore projects"}
+              <span aria-hidden="true">↓</span>
+            </a>
+            <a className="v3-button-secondary" href="#contact">
+              {isLao ? "ຕິດຕໍ່" : "Get in touch"}
+            </a>
+          </div>
+        </div>
+
+        <div className="v3-credential-stage" role="group" aria-label={isLao ? "ບັດແນະນຳຕົວ ALIC ທີ່ສາມາດພິກໄດ້" : "ALIC credential card; activate to flip it"}>
+          <div className="v3-credential-orbits" aria-hidden="true" />
+          <div className="v3-credential-arrival">
+            <CredentialCardFallback />
+          </div>
+          <StoryCat src="/portfolio/cat-wave.webp" className="v3-cat-wave" delay={0.14} />
+        </div>
       </div>
+      {useInteractiveCard && (
+        <div className={`credential-3d-layer${sceneReady ? " is-ready" : ""}`} aria-hidden="true">
+          <Credential3DScene eventSource={heroRef} onReady={handleSceneReady} />
+        </div>
+      )}
     </section>
   );
 }

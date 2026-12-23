@@ -1,117 +1,143 @@
 "use client";
 
+import Image from "next/image";
 import { motion } from "framer-motion";
+import {
+  ArrowUpRight,
+  BookOpen,
+  CircleDot,
+  Gamepad2,
+  Goal,
+  Lightbulb,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
+import { useReveal } from "./useReveal";
+
+const interests = [
+  { icon: Gamepad2, en: "Gaming", lo: "ຫຼິ້ນເກມ" },
+  { icon: Goal, en: "Football", lo: "ບານເຕະ" },
+  { icon: CircleDot, en: "Badminton", lo: "ແບດມິນຕັນ" },
+  { icon: BookOpen, en: "Continuous learning", lo: "ຮຽນຮູ້ຢ່າງຕໍ່ເນື່ອງ" },
+  { icon: Lightbulb, en: "Problem solving", lo: "ແກ້ໄຂບັນຫາ" },
+  { icon: ArrowUpRight, en: "Embracing new challenges", lo: "ກ້າຮັບສິ່ງທ້າທາຍໃໝ່" },
+];
 
 export default function About() {
   const { language } = useLanguage();
-  const skills = [
-    "Next.js",
-    "TypeScript",
-    "Node.js",
-    "PostgreSQL",
-    "React",
-    "GitHub",
-    "Arduino / IoT",
-    "HTML / CSS / JavaScript",
-  ];
+  const [showAward, setShowAward] = useState(false);
+  const pointerType = useRef<string>("");
+  const copyReveal = useReveal(0, 18);
+  const photoReveal = useReveal(0.08, 18);
+  const interestsReveal = useReveal(0.04, 18);
+  const isLao = language === "lo";
 
-  const facts = [
-    {
-      label: language === "lo" ? "ທີ່ຢູ່" : "Location",
-      value: "Khamhoung Village, Laos",
-    },
-    {
-      label: language === "lo" ? "ການສຶກສາ" : "Education",
-      value: "Computer Science, Soutsaka Institute of Technology",
-    },
-    {
-      label: language === "lo" ? "ຈຸດແຂງ" : "Strengths",
-      value:
-        language === "lo"
-          ? "Backend logic ແລະ teamwork"
-          : "Backend logic & teamwork",
-    },
-    {
-      label: language === "lo" ? "ພ້ອມຮັບ" : "Open to",
-      value:
-        language === "lo"
-          ? "ຝຶກງານ ແລະ ວຽກ junior"
-          : "Internships & junior roles",
-    },
-  ];
+  function toggleFromPointerOrKeyboard() {
+    if (pointerType.current !== "mouse") setShowAward((value) => !value);
+    pointerType.current = "";
+  }
 
   return (
-    <section id="about" className="section-band about-band">
-      <div className="section-shell about-grid">
-        <motion.div
-          initial={{ opacity: 0, y: 34 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.25 }}
-          transition={{ duration: 0.5 }}
-          className="about-copy"
-        >
-          <p className="section-kicker">
-            02 - {language === "lo" ? "ກ່ຽວກັບຂ້ອຍ" : "A Little About Me"}
-          </p>
-          <h2>
-            {language === "lo" ? (
-              <>
-                ຢາກຮູ້ໂດຍທຳມະຊາດ.
-                <br />
-                ເລືອກ backend ເປັນທາງ.
-              </>
-            ) : (
-              <>
-                Curious by nature.
-                <br />
-                Backend by choice.
-              </>
-            )}
+    <section id="about" className="v3-section v3-about" aria-labelledby="v3-about-title">
+      <div className="v3-section-shell v3-about-grid">
+        <motion.div className="v3-about-copy" {...copyReveal}>
+          <p className="v3-eyebrow">{isLao ? "ກ່ຽວກັບຂ້ອຍ" : "About me"}</p>
+          <h2 id="v3-about-title">
+            {isLao ? <>ສົນໃຈວິທີທີ່ລະບົບ<br />ເຮັດວຽກຢູ່ເບື້ອງຫຼັງ.</> : <>Curious about the systems<br />behind the interface.</>}
           </h2>
-          <p className="lead">
-            {language === "lo"
-              ? "ຂ້ອຍມັກເຂົ້າໃຈວ່າຂ້າງຫຼັງ interface ເຮັດວຽກແນວໃດ ແລະສ້າງໃຫ້ມັນໃຊ້ງານໄດ້ດີ."
-              : "I like understanding what happens behind the interface and making it work well."}
+          <p className="v3-lead">
+            {isLao
+              ? "ຂ້ອຍກຳລັງຮຽນ Computer Science ຢູ່ Soutsaka Institute of Technology."
+              : "I’m studying Computer Science at Soutsaka Institute of Technology."}
           </p>
           <p>
-            {language === "lo"
-              ? "ຂ້ອຍກຳລັງຮຽນ Computer Science ຢູ່ Soutsaka Institute of Technology. ຈຸດສຸມຂອງຂ້ອຍຄື software ທີ່ໃຊ້ງານໄດ້ຈິງ: ໂຄງສ້າງຊັດເຈນ, code ອ່ານງ່າຍ, logic ພຶ່ງພາໄດ້, ແລະ experience ທີ່ໃຊ້ແລ້ວສະບາຍ."
-              : "I'm studying Computer Science at Soutsaka Institute of Technology. My focus is practical software: clear structure, readable code, dependable logic, and an experience that feels easy to use."}
+            {isLao
+              ? "ຂ້ອຍສົນໃຈການພັດທະນາ backend, software engineering ແລະການສ້າງລະບົບທີ່ໂຄງສ້າງຊັດເຈນ ແລະໃຊ້ງານໄດ້ຈິງ."
+              : "I’m interested in backend development, software engineering, and building reliable systems with clear structure and practical functionality."}
           </p>
-          <div className="chip-row about-skills">
-            {skills.map((skill) => (
-              <span key={skill}>{skill}</span>
-            ))}
-          </div>
         </motion.div>
 
-        <motion.aside
-          initial={{ opacity: 0, y: 34 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.25 }}
-          transition={{ duration: 0.5, delay: 0.07 }}
-          className="about-card"
-        >
-          <div className="about-card-head">
-            <strong>SP.</strong>
-            <span>{language === "lo" ? "ຢູ່ລາວ" : "Based in Laos"}</span>
-          </div>
-          <div className="fact-list">
-            {facts.map((fact) => (
-              <div key={fact.label}>
-                <span>{fact.label}</span>
-                <strong>{fact.value}</strong>
-              </div>
-            ))}
-          </div>
-          <p className="quote">
-            {language === "lo"
-              ? "“ດີໄຊນ໌ທີ່ດີຄວນສະຫງົບ, ແຕ່ບໍ່ຄວນຖືກລືມ.”"
-              : "“Good design should feel quiet, but never forgettable.”"}
-          </p>
-        </motion.aside>
+        <motion.figure className="v3-about-photo-wrap" {...photoReveal}>
+          <button
+            type="button"
+            className={`v3-portrait-control${showAward ? " is-showing-award" : ""}`}
+            aria-label={showAward
+              ? (isLao ? "ສະແດງຮູບພາບຂອງ Sikunya Phommavanh" : "Show Sikunya Phommavanh’s portrait")
+              : (isLao ? "ສະແດງຮູບພາບລາງວັນ ISF 2026" : "Show the ISF 2026 award photograph")}
+            aria-pressed={showAward}
+            onPointerDown={(event) => { pointerType.current = event.pointerType; }}
+            onPointerEnter={(event) => { if (event.pointerType === "mouse") setShowAward(true); }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse") {
+                setShowAward(false);
+                pointerType.current = "";
+              }
+            }}
+            onClick={toggleFromPointerOrKeyboard}
+          >
+            <Image
+              src="/portfolio/alic-portrait.webp"
+              alt=""
+              fill
+              sizes="(max-width: 700px) 76vw, 34vw"
+              className="v3-portrait-image"
+              priority={false}
+            />
+            <Image
+              src="/portfolio/scholarship-forum-2026-third-place.webp"
+              alt=""
+              fill
+              sizes="(max-width: 700px) 76vw, 34vw"
+              className="v3-award-transition-image"
+              loading="lazy"
+            />
+          </button>
+          <figcaption className="v3-photo-caption">
+            {showAward
+              ? (isLao ? "ລາງວັນ ISF 2026 ↔" : "ISF 2026 award ↔")
+              : "Sikunya Phommavanh / ALIC"}
+          </figcaption>
+        </motion.figure>
       </div>
+
+      <motion.div className="v3-section-shell v3-interests" {...interestsReveal}>
+        <div className="v3-interests-copy">
+          <p className="v3-eyebrow">{isLao ? "ນອກເໜືອຈາກການຂຽນໂຄ້ດ" : "Beyond coding"}</p>
+          <h3>{isLao ? "ສິ່ງທີ່ຂ້ອຍມັກ" : "What keeps me curious"}</h3>
+          <p>
+            {isLao
+              ? "ນອກຈາກການຂຽນໂຄ້ດແລ້ວ, ຂ້ອຍມັກຫຼິ້ນເກມ, ຫຼິ້ນບານເຕະ ແລະ ແບດມິນຕັນ, ພ້ອມທັງຮຽນຮູ້ເຕັກໂນໂລຊີໃໝ່ໆ. ຂ້ອຍເປັນຄົນຢາກຮູ້ຢາກເຫັນ, ມັກແກ້ໄຂບັນຫາ ແລະ ຍອມຮັບສິ່ງທ້າທາຍເປັນໂອກາດໃນການຮຽນຮູ້ແລະເຕີບໂຕ."
+              : "Beyond coding, I enjoy gaming, playing football and badminton, and exploring new technologies. I am naturally curious, enjoy solving problems, and embrace challenges as opportunities to learn and grow."}
+          </p>
+        </div>
+        <ul className="v3-interest-list" aria-label={isLao ? "ຄວາມສົນໃຈສ່ວນຕົວ" : "Personal interests"}>
+          {interests.map(({ icon: Icon, en, lo }, index) => (
+            <InterestItem key={en} icon={Icon} en={en} lo={lo} index={index} isLao={isLao} />
+          ))}
+        </ul>
+      </motion.div>
     </section>
+  );
+}
+
+function InterestItem({
+  icon: Icon,
+  en,
+  lo,
+  index,
+  isLao,
+}: {
+  icon: (typeof interests)[number]["icon"];
+  en: string;
+  lo: string;
+  index: number;
+  isLao: boolean;
+}) {
+  const reveal = useReveal(index * 0.035, 8);
+  return (
+    <motion.li {...reveal}>
+      <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
+      <span>{isLao ? lo : en}</span>
+    </motion.li>
   );
 }

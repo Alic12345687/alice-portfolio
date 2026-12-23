@@ -1,127 +1,90 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Menu, Moon, Sun, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import { useMotionPreferences } from "../context/MotionContext";
-import { useTheme } from "../context/ThemeContext";
 
-export default function Navbar({ introReady = true }: { introReady?: boolean }) {
-  const { isDark, toggleTheme } = useTheme();
+const navItems = [
+  { id: "about", en: "About", lo: "ກ່ຽວກັບ" },
+  { id: "education", en: "Education", lo: "ການສຶກສາ" },
+  { id: "skills", en: "Skills", lo: "ທັກສະ" },
+  { id: "work", en: "Projects", lo: "ຜົນງານ" },
+  { id: "achievements", en: "Achievements", lo: "ຜົນສຳເລັດ" },
+  { id: "contact", en: "Contact", lo: "ຕິດຕໍ່" },
+];
+
+export default function Navbar({
+  inert = false,
+  "aria-hidden": ariaHidden = false,
+}: {
+  inert?: boolean;
+  "aria-hidden"?: boolean;
+}) {
   const { language, toggleLanguage } = useLanguage();
   const { shouldAnimate } = useMotionPreferences();
   const prefersReducedMotion = useReducedMotion();
   const [menuOpen, setMenuOpen] = useState(false);
-  const motionAllowed = shouldAnimate && !prefersReducedMotion;
-  const links = [
-    { id: "work", label: language === "lo" ? "ຜົນງານ" : "Work" },
-    { id: "about", label: language === "lo" ? "ກ່ຽວກັບ" : "About" },
-    { id: "experience", label: language === "lo" ? "ການສຶກສາ" : "Experience" },
-    { id: "contact", label: language === "lo" ? "ຕິດຕໍ່" : "Contact" },
-  ];
+  const isLao = language === "lo";
 
   return (
-    <motion.nav
-      className="site-nav"
-      initial={motionAllowed ? { opacity: 0, y: -24 } : false}
-      animate={{ opacity: introReady ? 1 : 0, y: introReady ? 0 : -24 }}
-      transition={{ duration: motionAllowed ? 0.42 : 0, ease: "easeOut" }}
-    >
-      <div className="nav-shell">
-        <a href="#portfolio" className="brand-mark" aria-label="Back to top">
-          alic<span>®</span>
+    <header className="v3-nav-header" inert={inert} aria-hidden={ariaHidden}>
+      <nav className="v3-nav-shell" aria-label={isLao ? "ເມນູຫຼັກ" : "Main navigation"}>
+        <a href="#home" className="v3-brand-mark" aria-label={isLao ? "ALIC ໜ້າຫຼັກ" : "ALIC home"} onClick={() => setMenuOpen(false)}>
+          ALIC<span>®</span>
         </a>
 
-        <div className="nav-links">
-          {links.map((link) => (
-            <a key={link.id} href={`#${link.id}`}>
-              {link.label}
+        <div className="v3-nav-links">
+          {navItems.map((item) => (
+            <a key={item.id} href={`#${item.id}`}>
+              {isLao ? item.lo : item.en}
             </a>
           ))}
         </div>
 
-        <div className="nav-actions">
-          <LanguageToggle language={language} toggleLanguage={toggleLanguage} />
-          <ThemeToggle isDark={isDark} toggleTheme={toggleTheme} />
+        <div className="v3-nav-actions">
           <button
             type="button"
-            onClick={() => setMenuOpen((open) => !open)}
-            aria-label={
-              menuOpen
-                ? language === "lo"
-                  ? "ປິດເມນູ"
-                  : "Close menu"
-                : language === "lo"
-                  ? "ເປີດເມນູ"
-                  : "Open menu"
-            }
-            className="icon-button menu-button"
+            className="v3-language-toggle"
+            onClick={toggleLanguage}
+            aria-label={isLao ? "Switch to English" : "ປ່ຽນເປັນພາສາລາວ"}
           >
-            {menuOpen ? <X size={19} /> : <Menu size={19} />}
+            <span className={!isLao ? "is-active" : ""}>EN</span>
+            <span aria-hidden="true">/</span>
+            <span className={isLao ? "is-active" : ""}>ລາວ</span>
+          </button>
+          <button
+            type="button"
+            className="v3-menu-toggle"
+            aria-label={menuOpen ? (isLao ? "ປິດເມນູ" : "Close menu") : (isLao ? "ເປີດເມນູ" : "Open menu")}
+            aria-expanded={menuOpen}
+            aria-controls="v3-mobile-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
           </button>
         </div>
-      </div>
+      </nav>
+
       <AnimatePresence>
         {menuOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -8 }}
+            id="v3-mobile-menu"
+            className="v3-mobile-menu"
+            initial={{ opacity: 0, y: shouldAnimate && !prefersReducedMotion ? -8 : 0 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="mobile-menu"
+            exit={{ opacity: 0, y: shouldAnimate && !prefersReducedMotion ? -8 : 0 }}
+            transition={{ duration: shouldAnimate && !prefersReducedMotion ? 0.18 : 0 }}
           >
-            {links.map((link) => (
-              <a
-                key={link.id}
-                href={`#${link.id}`}
-                onClick={() => setMenuOpen(false)}
-              >
-                {link.label}
+            {navItems.map((item) => (
+              <a key={item.id} href={`#${item.id}`} onClick={() => setMenuOpen(false)}>
+                {isLao ? item.lo : item.en}
               </a>
             ))}
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.nav>
-  );
-}
-
-function LanguageToggle({
-  language,
-  toggleLanguage,
-}: {
-  language: "en" | "lo";
-  toggleLanguage: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={toggleLanguage}
-      aria-label={language === "lo" ? "ປ່ຽນເປັນພາສາອັງກິດ" : "Switch to Lao"}
-      className="language-toggle"
-    >
-      <span className={language === "en" ? "active" : ""}>EN</span>
-      <span>/</span>
-      <span className={language === "lo" ? "active" : ""}>ລາວ</span>
-    </button>
-  );
-}
-
-function ThemeToggle({
-  isDark,
-  toggleTheme,
-}: {
-  isDark: boolean;
-  toggleTheme: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={toggleTheme}
-      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      className="icon-button theme-button"
-    >
-      {isDark ? <Sun size={19} /> : <Moon size={19} />}
-    </button>
+    </header>
   );
 }

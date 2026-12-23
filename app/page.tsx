@@ -13,7 +13,7 @@ export interface ExperienceItem {
 
 function parseExperienceMdx(raw: string): ExperienceItem[] {
   const rawEntries = raw
-    .split(/\n---\n/)
+    .split(/\r?\n---\r?\n/)
     .map((entry) => entry.trim())
     .filter(Boolean);
 
