@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useLanguage } from "../context/LanguageContext";
 import { useReveal } from "../components/useReveal";
+import { formatEducationPeriod } from "../utils/formatEducationPeriod";
 import type { ExperienceItem } from "./page";
 
 interface ExperienceClientProps {
@@ -63,7 +64,7 @@ function EducationRecord({ item, index, isLao }: { item: ExperienceItem; index: 
   return (
     <motion.article className="v3-experience-record" {...reveal}>
       <div className="v3-experience-meta">
-        <span>{item.period}</span>
+        <span>{formatEducationPeriod(item.period, isLao)}</span>
         <span>{isLao ? "ການສຶກສາ" : "Education"}</span>
       </div>
       <h3>

@@ -13,6 +13,22 @@
 # testing
 /coverage
 
+# generated QA captures and local performance diagnostics
+/artifacts/
+/lighthouse-reports/
+/performance-traces/
+*.trace
+*.trace.json
+*.har
+*.tmp
+*.temp
+*.log
+
+# local build and tool caches
+/.cache/
+/.turbo/
+/.pnpm-store/
+
 # next.js
 /.next/
 /out/

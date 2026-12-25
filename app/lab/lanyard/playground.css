@@ -1,0 +1,403 @@
+.lanyard-lab {
+  min-height: 100svh;
+  background:
+    radial-gradient(ellipse 68% 58% at 12% 15%, rgba(10, 74, 64, 0.2), transparent 70%),
+    #080d10;
+  color: #f2f6f5;
+  padding: 1.2rem clamp(1rem, 4vw, 3.5rem) 1.6rem;
+}
+
+.lanyard-lab-header,
+.lanyard-lab-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.2rem;
+  width: min(100%, 1440px);
+  margin-inline: auto;
+}
+
+.lanyard-lab-header {
+  min-height: 5.2rem;
+  border-bottom: 1px solid rgba(194, 222, 216, 0.12);
+}
+
+.lanyard-lab-header > div {
+  margin-right: auto;
+}
+
+.lanyard-lab-back,
+.lanyard-lab-footer a {
+  color: #c6d6d2;
+  font-size: 0.82rem;
+  text-decoration: none;
+}
+
+.lanyard-lab-back:hover,
+.lanyard-lab-footer a:hover {
+  color: #31e0b7;
+}
+
+.lanyard-lab-eyebrow {
+  margin: 0 0 0.3rem;
+  color: #31e0b7;
+  font: 600 0.64rem/1.3 var(--v3-mono, ui-monospace, monospace);
+  letter-spacing: 0.12em;
+}
+
+.lanyard-lab-header h1 {
+  margin: 0;
+  font-size: clamp(1.15rem, 2.1vw, 1.65rem);
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+
+.lanyard-lab-badge {
+  border: 1px solid rgba(49, 224, 183, 0.32);
+  border-radius: 999px;
+  background: rgba(49, 224, 183, 0.08);
+  padding: 0.43rem 0.7rem;
+  color: #71eed0;
+  font: 600 0.62rem/1 var(--v3-mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+}
+
+.lanyard-lab-intro {
+  width: min(100%, 1440px);
+  margin: 1.2rem auto 1.35rem;
+  color: #a9b8ba;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.lanyard-lab-layout {
+  display: grid;
+  width: min(100%, 1440px);
+  grid-template-columns: minmax(0, 1.4fr) minmax(270px, 0.6fr);
+  gap: clamp(1rem, 2.5vw, 2rem);
+  align-items: start;
+  margin-inline: auto;
+}
+
+.lanyard-lab-stage-panel,
+.lanyard-lab-controls {
+  min-width: 0;
+  border: 1px solid rgba(194, 222, 216, 0.14);
+  border-radius: 15px;
+  background: rgba(10, 17, 19, 0.84);
+}
+
+.lanyard-lab-stage-panel {
+  overflow: hidden;
+}
+
+.lanyard-lab-stage-topline {
+  display: flex;
+  min-height: 2.65rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid rgba(194, 222, 216, 0.1);
+  padding-inline: 1rem;
+  color: #879a98;
+  font: 500 0.59rem/1.2 var(--v3-mono, ui-monospace, monospace);
+  letter-spacing: 0.1em;
+}
+
+.lanyard-lab-stage-topline span:last-child {
+  color: #55dfbe;
+}
+
+.lanyard-lab-stage {
+  position: relative;
+  height: clamp(470px, 68svh, 700px);
+  min-height: 420px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 50% 50% at 50% 54%, rgba(17, 64, 57, 0.19), transparent 82%),
+    linear-gradient(180deg, #081011 0%, #0a1113 100%);
+}
+
+.lanyard-lab-stage-grid {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(121, 163, 153, 0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(121, 163, 153, 0.045) 1px, transparent 1px);
+  background-size: 42px 42px;
+  mask-image: linear-gradient(transparent, black 18%, black 82%, transparent);
+  pointer-events: none;
+}
+
+.lanyard-playground-scene,
+.lanyard-playground-scene canvas {
+  position: absolute !important;
+  inset: 0 !important;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  pointer-events: auto !important;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.lanyard-playground-scene {
+  overflow: hidden;
+}
+
+.lanyard-lab-anchor-label {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  border: 1px solid rgba(49, 224, 183, 0.22);
+  border-radius: 4px;
+  background: rgba(7, 15, 16, 0.72);
+  padding: 0.25rem 0.38rem;
+  color: #7faaa1;
+  font: 500 0.55rem/1 var(--v3-mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.lanyard-lab-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  color: #b8cac6;
+  font-size: 0.85rem;
+  transform: translate(-50%, -50%);
+}
+
+.lanyard-lab-metrics {
+  display: flex;
+  min-height: 4.2rem;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  border-top: 1px solid rgba(194, 222, 216, 0.1);
+  padding: 0.65rem 1rem;
+}
+
+.lanyard-lab-metrics > div {
+  display: grid;
+  gap: 0.24rem;
+}
+
+.lanyard-lab-metrics > div span {
+  color: #819591;
+  font: 500 0.57rem/1 var(--v3-mono, ui-monospace, monospace);
+  letter-spacing: 0.09em;
+}
+
+.lanyard-lab-metrics strong {
+  color: #eaf4f1;
+  font: 650 1rem/1.1 var(--v3-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.lanyard-lab-metrics p {
+  max-width: 14rem;
+  margin: 0 0 0 auto;
+  color: #82918f;
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+
+.lanyard-lab-controls {
+  display: grid;
+  gap: 1.15rem;
+  padding: 1.2rem;
+}
+
+.lanyard-lab-controls-heading {
+  padding-bottom: 0.3rem;
+}
+
+.lanyard-lab-controls-heading h2 {
+  margin: 0;
+  color: #eaf3f1;
+  font-size: 1.2rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.lanyard-lab-control {
+  display: grid;
+  gap: 0.58rem;
+}
+
+.lanyard-lab-control-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  color: #c2d0cd;
+  font-size: 0.76rem;
+}
+
+.lanyard-lab-control output {
+  color: #71eed0;
+  font: 500 0.68rem/1 var(--v3-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.lanyard-lab-control input {
+  width: 100%;
+  min-height: 1.15rem;
+  accent-color: #31e0b7;
+  cursor: pointer;
+}
+
+.lanyard-lab-debug-toggle,
+.lanyard-lab-apply,
+.lanyard-lab-reset {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid rgba(194, 222, 216, 0.15);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  padding-inline: 0.8rem;
+  color: #d7e2df;
+  font: inherit;
+  font-size: 0.73rem;
+  cursor: pointer;
+}
+
+.lanyard-lab-debug-toggle strong {
+  color: #8eaaa3;
+  font: 650 0.63rem/1 var(--v3-mono, ui-monospace, monospace);
+}
+
+.lanyard-lab-debug-toggle[aria-pressed="true"] strong {
+  color: #31e0b7;
+}
+
+.lanyard-lab-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.lanyard-lab-apply {
+  justify-content: center;
+  border-color: #31e0b7;
+  background: #31e0b7;
+  color: #061411;
+  font-weight: 680;
+}
+
+.lanyard-lab-apply:hover {
+  background: #75f5d7;
+}
+
+.lanyard-lab-reset:hover,
+.lanyard-lab-debug-toggle:hover {
+  border-color: rgba(49, 224, 183, 0.5);
+}
+
+.lanyard-lab-note {
+  margin: 0;
+  border-top: 1px solid rgba(194, 222, 216, 0.1);
+  padding-top: 0.8rem;
+  color: #8c9b98;
+  font-size: 0.68rem;
+  line-height: 1.55;
+}
+
+.lanyard-lab-footer {
+  min-height: 4rem;
+  margin-top: 1rem;
+  color: #80918e;
+  font-size: 0.66rem;
+}
+
+.lanyard-lab :is(a, button, input):focus-visible {
+  outline: 2px solid #75f5d7;
+  outline-offset: 3px;
+}
+
+@media (max-width: 900px) {
+  .lanyard-lab-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lanyard-lab-stage {
+    height: min(62svh, 600px);
+  }
+
+  .lanyard-lab-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .lanyard-lab-controls-heading,
+  .lanyard-lab-note {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .lanyard-lab {
+    padding-inline: 0.8rem;
+  }
+
+  .lanyard-lab-header {
+    min-height: 4.6rem;
+    gap: 0.7rem;
+  }
+
+  .lanyard-lab-back {
+    font-size: 0.7rem;
+  }
+
+  .lanyard-lab-badge {
+    padding-inline: 0.5rem;
+    font-size: 0.53rem;
+  }
+
+  .lanyard-lab-stage {
+    height: 530px;
+    min-height: 0;
+  }
+
+  .lanyard-lab-controls {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 1rem;
+  }
+
+  .lanyard-lab-controls-heading,
+  .lanyard-lab-note {
+    grid-column: auto;
+  }
+
+  .lanyard-lab-metrics {
+    gap: 1rem;
+  }
+
+  .lanyard-lab-metrics p {
+    max-width: 10rem;
+    font-size: 0.6rem;
+  }
+
+  .lanyard-lab-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.4rem;
+    padding-block: 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lanyard-lab *,
+  .lanyard-lab *::before,
+  .lanyard-lab *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

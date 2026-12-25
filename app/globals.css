@@ -549,6 +549,12 @@ a {
   pointer-events: none;
 }
 
+.is-lanyard-dragging,
+.is-lanyard-dragging * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 .cat-wave {
   position: absolute;
   right: -5rem;

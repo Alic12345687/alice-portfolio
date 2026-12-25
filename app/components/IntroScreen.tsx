@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import { useMotionPreferences } from "../context/MotionContext";
 
@@ -22,19 +23,36 @@ const waves = [
   "M-150 665 C115 795 455 550 770 670 S1265 845 1600 610",
 ];
 
-export default function IntroScreen({ onEnter }: { onEnter: () => void }) {
+export default function IntroScreen({ onEnter }: { onEnter: (skipTransition?: boolean) => void }) {
   const { language } = useLanguage();
   const { shouldAnimate } = useMotionPreferences();
   const prefersReducedMotion = useReducedMotion();
   const animate = shouldAnimate && !prefersReducedMotion;
+  const [isEntering, setIsEntering] = useState(false);
+  const exitVariants: Variants = {
+    exit: (skipTransition: boolean) => ({
+      opacity: 0,
+      scale: animate && !skipTransition ? 1.015 : 1,
+      transition: { duration: skipTransition ? 0 : animate ? 1.08 : 0, ease: [0.22, 1, 0.36, 1] as const },
+    }),
+  };
+
+  function enter(skipTransition: boolean) {
+    if (isEntering) return;
+    setIsEntering(true);
+    onEnter(skipTransition);
+  }
 
   return (
     <motion.section
       className="v3-intro"
       aria-label={language === "lo" ? "ແນະນຳ ALIC" : "ALIC introduction"}
-      initial={{ opacity: 0 }}
+      aria-hidden={isEntering}
+      inert={isEntering}
+      initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: animate ? 1.015 : 1 }}
+      variants={exitVariants}
+      exit="exit"
       transition={{ duration: animate ? 0.5 : 0 }}
     >
       <svg className="v3-intro-aurora" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">
@@ -61,18 +79,18 @@ export default function IntroScreen({ onEnter }: { onEnter: () => void }) {
       <div className="v3-intro-rings" aria-hidden="true" />
       <motion.div
         className="v3-intro-content"
-        initial={animate ? { opacity: 0, y: 22 } : false}
+        initial={animate ? { opacity: 1, y: 22 } : false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: animate ? 0.78 : 0, ease: [0.16, 1, 0.3, 1] }}
       >
         <p className="v3-intro-name">Sikunya Phommavanh</p>
-        <h1 className="v3-intro-logo">ALIC<span>.</span></h1>
+        <h1 className="v3-intro-logo"><span data-alic-intro-mark style={{ visibility: isEntering ? "hidden" : undefined }}>ALIC</span><em>.</em></h1>
         <p className="v3-intro-role">Backend Developer</p>
-        <button className="v3-intro-enter" type="button" onClick={onEnter} autoFocus>
+        <button className="v3-intro-enter" type="button" onClick={() => enter(false)} disabled={isEntering} autoFocus>
           {language === "lo" ? "ເຂົ້າຊົມ Portfolio" : "Enter portfolio"}
           <span aria-hidden="true">↓</span>
         </button>
-        <button className="v3-intro-skip" type="button" onClick={onEnter}>
+        <button className="v3-intro-skip" type="button" onClick={() => enter(true)} disabled={isEntering}>
           {language === "lo" ? "ຂ້າມການແນະນຳ" : "Skip introduction"}
         </button>
       </motion.div>

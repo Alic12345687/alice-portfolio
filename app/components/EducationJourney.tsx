@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { GraduationCap } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import { useMotionPreferences } from "../context/MotionContext";
+import { formatEducationPeriod } from "../utils/formatEducationPeriod";
 import type { ExperienceItem } from "../page";
 import { useReveal } from "./useReveal";
 
@@ -60,7 +61,7 @@ export default function EducationJourney({ experiences }: EducationJourneyProps)
                 )}
                 <div className="v3-education-card-top">
                   <span className="v3-education-icon"><GraduationCap size={20} aria-hidden="true" /></span>
-                  <span className="v3-education-period">{item.period}</span>
+                  <span className="v3-education-period">{formatEducationPeriod(item.period, isLao)}</span>
                 </div>
                 <h3>{title}</h3>
                 <p className="v3-education-institution">{item.company}</p>

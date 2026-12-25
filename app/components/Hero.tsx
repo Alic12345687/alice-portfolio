@@ -2,20 +2,47 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { SiGithub, SiNodedotjs, SiPostgresql, SiReact } from "react-icons/si";
 import { useLanguage } from "../context/LanguageContext";
 import { useMotionPreferences } from "../context/MotionContext";
+import type { LanyardTuning } from "./LanyardElasticScene";
 import StoryCat from "./StoryCat";
 
-const Credential3DScene = dynamic(() => import("./Credential3DScene"), {
+const LanyardElasticScene = dynamic(() => import("./LanyardElasticScene"), {
   ssr: false,
   loading: () => null,
 });
 
-// Keep the existing scene available for Phase 6; the V3 CSS flip remains the
-// active fallback while the reported Rapier interaction stalls are unresolved.
-const INTERACTIVE_CREDENTIAL_ENABLED = false;
+const HERO_3D_BUILD_ENABLED = process.env.NEXT_PUBLIC_ALIC_HERO_3D_ENABLED !== "false" && process.env.NEXT_PUBLIC_ALIC_HERO_3D_ENABLED !== "0";
+
+const HERO_TUNING: LanyardTuning = {
+  gravity: 9.81,
+  linearDamping: 0.72,
+  angularDamping: 1.65,
+  ropeLength: 1.45,
+  maxExtensionPercent: 60,
+  springStiffness: 20,
+  springDamping: 12,
+  cardMass: 0.62,
+  debug: false,
+};
+
+class CredentialSceneErrorBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 function CredentialCardFallback() {
   const { language } = useLanguage();
@@ -67,16 +94,60 @@ function CredentialCardFallback() {
   );
 }
 
-export default function Hero() {
+export default function Hero({ introComplete, logoTransitioning = false }: { introComplete: boolean; logoTransitioning?: boolean }) {
   const { language } = useLanguage();
   const { shouldAnimate } = useMotionPreferences();
   const heroRef = useRef<HTMLElement | null>(null);
   const [isReducedMotion, setIsReducedMotion] = useState(true);
   const [canRender3D, setCanRender3D] = useState(false);
+  const [runtime3DEnabled, setRuntime3DEnabled] = useState(false);
+  const [isHeroVisible, setIsHeroVisible] = useState(false);
+  const [hasEnteredHero, setHasEnteredHero] = useState(false);
+  const [sceneFailed, setSceneFailed] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
+  const [isCredentialDragging, setIsCredentialDragging] = useState(false);
 
   useEffect(() => {
-    if (!INTERACTIVE_CREDENTIAL_ENABLED) return;
+    if (!HERO_3D_BUILD_ENABLED) return;
+
+    const isRuntimeEnabled = () => {
+      const urlFlag = new URLSearchParams(window.location.search).get("hero3d");
+      if (urlFlag === "off") return false;
+      if (urlFlag === "on") return true;
+      try {
+        return window.localStorage.getItem("alic:hero3d") !== "off";
+      } catch {
+        return true;
+      }
+    };
+    const updateRuntimeFlag = () => setRuntime3DEnabled(isRuntimeEnabled());
+    updateRuntimeFlag();
+    window.addEventListener("storage", updateRuntimeFlag);
+    return () => window.removeEventListener("storage", updateRuntimeFlag);
+  }, []);
+
+  useEffect(() => {
+    const target = heroRef.current;
+    if (!target) return;
+    if (typeof IntersectionObserver === "undefined") {
+      const frame = window.requestAnimationFrame(() => {
+        setIsHeroVisible(true);
+        if (introComplete) setHasEnteredHero(true);
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      const visible = Boolean(entry?.isIntersecting && entry.intersectionRatio > 0);
+      setIsHeroVisible(visible);
+      if (visible && introComplete) setHasEnteredHero(true);
+    }, { threshold: 0.01 });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [introComplete]);
+
+  useEffect(() => {
+    if (!HERO_3D_BUILD_ENABLED) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const smallScreen = window.matchMedia("(max-width: 1200px)");
@@ -88,7 +159,8 @@ export default function Hero() {
     const hasWebGL = () => {
       try {
         const canvas = document.createElement("canvas");
-        const context = canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+        const options = { failIfMajorPerformanceCaveat: true };
+        const context = (canvas.getContext("webgl2", options) ?? canvas.getContext("webgl", options)) as WebGL2RenderingContext | WebGLRenderingContext | null;
         context?.getExtension("WEBGL_lose_context")?.loseContext();
         return Boolean(context);
       } catch {
@@ -100,7 +172,6 @@ export default function Hero() {
       const reduce = reducedMotion.matches;
       setIsReducedMotion(reduce);
       setCanRender3D(!reduce && !smallScreen.matches && !deviceIsLowPower && hasWebGL());
-      if (reduce || smallScreen.matches || deviceIsLowPower) setSceneReady(false);
     };
 
     updateCapability();
@@ -113,8 +184,31 @@ export default function Hero() {
   }, []);
 
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
-  const useInteractiveCard = INTERACTIVE_CREDENTIAL_ENABLED && canRender3D && !isReducedMotion;
+  const handleSceneFailure = useCallback(() => {
+    setSceneReady(false);
+    setSceneFailed(true);
+  }, []);
+  const useInteractiveCard = HERO_3D_BUILD_ENABLED && runtime3DEnabled && canRender3D && !isReducedMotion && hasEnteredHero && !sceneFailed;
+  const liveSceneReady = useInteractiveCard && sceneReady;
   const isLao = language === "lo";
+
+  useEffect(() => {
+    if (!liveSceneReady) return;
+    const canvas = heroRef.current?.querySelector("canvas");
+    if (!canvas) return;
+    canvas.addEventListener("webglcontextlost", handleSceneFailure);
+    return () => canvas.removeEventListener("webglcontextlost", handleSceneFailure);
+  }, [handleSceneFailure, liveSceneReady]);
+
+  useEffect(() => {
+    const stage = heroRef.current?.querySelector<HTMLElement>(".v3-credential-stage");
+    if (!stage) return;
+    stage.classList.toggle("has-live-lanyard", liveSceneReady);
+    stage.setAttribute("aria-label", liveSceneReady
+      ? (isLao ? "ບັດ ALIC ແບບ 3D; ລາກເພື່ອໃຫ້ແກວ່ງ ແລະ ໝຸນ" : "Interactive 3D ALIC credential; drag to swing and rotate")
+      : (isLao ? "ບັດແນະນຳຕົວ ALIC ທີ່ສາມາດພິກໄດ້" : "ALIC credential card; activate to flip it"));
+    return () => stage.classList.remove("has-live-lanyard");
+  }, [isLao, liveSceneReady]);
 
   return (
     <section id="home" ref={heroRef} className={`v3-hero${shouldAnimate ? " has-motion" : ""}`} aria-labelledby="portfolio-title">
@@ -124,7 +218,7 @@ export default function Hero() {
             {isLao ? "ALIC / ວຽງຈັນ, ລາວ" : "●  Vientiane, Laos"}
           </p>
           <h1 id="portfolio-title" tabIndex={-1} className="v3-hero-title">
-            <span>ALIC</span>
+            <span data-alic-hero-mark style={{ visibility: logoTransitioning ? "hidden" : undefined }}>ALIC</span>
             <span className="v3-hero-outline">BACKEND</span>
           </h1>
           <div className="v3-hero-intro">
@@ -144,6 +238,14 @@ export default function Hero() {
               {isLao ? "ຕິດຕໍ່" : "Get in touch"}
             </a>
           </div>
+          <div className="v3-hero-kitten-row">
+            <StoryCat
+              src="/portfolio/cat-wave.webp"
+              className="v3-cat-wave"
+              delay={0.14}
+              disabled={isCredentialDragging}
+            />
+          </div>
         </div>
 
         <div className="v3-credential-stage" role="group" aria-label={isLao ? "ບັດແນະນຳຕົວ ALIC ທີ່ສາມາດພິກໄດ້" : "ALIC credential card; activate to flip it"}>
@@ -151,12 +253,25 @@ export default function Hero() {
           <div className="v3-credential-arrival">
             <CredentialCardFallback />
           </div>
-          <StoryCat src="/portfolio/cat-wave.webp" className="v3-cat-wave" delay={0.14} />
         </div>
       </div>
       {useInteractiveCard && (
-        <div className={`credential-3d-layer${sceneReady ? " is-ready" : ""}`} aria-hidden="true">
-          <Credential3DScene eventSource={heroRef} onReady={handleSceneReady} />
+        <div
+          className={`credential-3d-layer v3-hero-credential-layer${sceneReady ? " is-ready" : ""}`}
+          role={sceneReady ? "img" : undefined}
+          aria-label={isLao ? "ບັດ ALIC ແຂວນກັບສາຍຜ້າສີດຳ ສາມາດລາກເພື່ອຫມຸນໄດ້" : "ALIC credential hanging from a black fabric lanyard; drag the card or strap to swing and rotate it"}
+          aria-hidden={!sceneReady}
+        >
+          <CredentialSceneErrorBoundary onError={handleSceneFailure}>
+            <LanyardElasticScene
+              eventSource={heroRef}
+              tuning={HERO_TUNING}
+              layout="hero"
+              active={isHeroVisible}
+              onReady={handleSceneReady}
+              onDragState={setIsCredentialDragging}
+            />
+          </CredentialSceneErrorBoundary>
         </div>
       )}
     </section>
