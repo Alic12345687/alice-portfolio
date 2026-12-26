@@ -84,7 +84,12 @@ export default function IntroScreen({ onEnter }: { onEnter: (skipTransition?: bo
         transition={{ duration: animate ? 0.78 : 0, ease: [0.16, 1, 0.3, 1] }}
       >
         <p className="v3-intro-name">Sikunya Phommavanh</p>
-        <h1 className="v3-intro-logo"><span data-alic-intro-mark style={{ visibility: isEntering ? "hidden" : undefined }}>ALIC</span><em>.</em></h1>
+        <h1 className="v3-intro-logo">
+          <span data-alic-intro-mark style={{ visibility: isEntering ? "hidden" : undefined }}>
+            ALIC
+            <span className="v3-intro-logo-sweep" aria-hidden="true">ALIC</span>
+          </span>
+        </h1>
         <p className="v3-intro-role">Backend Developer</p>
         <button className="v3-intro-enter" type="button" onClick={() => enter(false)} disabled={isEntering} autoFocus>
           {language === "lo" ? "ເຂົ້າຊົມ Portfolio" : "Enter portfolio"}

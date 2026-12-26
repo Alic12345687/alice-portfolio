@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowUpRight,
   BookOpen,
@@ -25,15 +25,16 @@ const interests = [
 
 export default function About() {
   const { language } = useLanguage();
-  const [showAward, setShowAward] = useState(false);
+  const [showSuit, setShowSuit] = useState(false);
   const pointerType = useRef<string>("");
+  const prefersReducedMotion = useReducedMotion();
   const copyReveal = useReveal(0, 18);
   const photoReveal = useReveal(0.08, 18);
   const interestsReveal = useReveal(0.04, 18);
   const isLao = language === "lo";
 
   function toggleFromPointerOrKeyboard() {
-    if (pointerType.current !== "mouse") setShowAward((value) => !value);
+    if (pointerType.current !== "mouse") setShowSuit((value) => !value);
     pointerType.current = "";
   }
 
@@ -58,45 +59,58 @@ export default function About() {
         </motion.div>
 
         <motion.figure className="v3-about-photo-wrap" {...photoReveal}>
-          <button
+          <motion.button
             type="button"
-            className={`v3-portrait-control${showAward ? " is-showing-award" : ""}`}
-            aria-label={showAward
-              ? (isLao ? "ສະແດງຮູບພາບຂອງ Sikunya Phommavanh" : "Show Sikunya Phommavanh’s portrait")
-              : (isLao ? "ສະແດງຮູບພາບລາງວັນ ISF 2026" : "Show the ISF 2026 award photograph")}
-            aria-pressed={showAward}
+            className="v3-portrait-control"
+            aria-label={showSuit
+              ? (isLao ? "ສະແດງຮູບໃສ່ຊຸດນັກຮຽນ" : "Show the original student portrait")
+              : (isLao ? "ສະແດງຮູບໃສ່ຊຸດສູດ" : "Show the black suit portrait")}
+            aria-pressed={showSuit}
+            animate={{ scale: showSuit && !prefersReducedMotion ? 1.025 : 1 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.4, ease: "easeInOut" }}
             onPointerDown={(event) => { pointerType.current = event.pointerType; }}
-            onPointerEnter={(event) => { if (event.pointerType === "mouse") setShowAward(true); }}
+            onPointerEnter={(event) => { if (event.pointerType === "mouse") setShowSuit(true); }}
             onPointerLeave={(event) => {
               if (event.pointerType === "mouse") {
-                setShowAward(false);
+                setShowSuit(false);
                 pointerType.current = "";
               }
             }}
             onClick={toggleFromPointerOrKeyboard}
           >
-            <Image
-              src="/portfolio/alic-portrait.webp"
-              alt=""
-              fill
-              sizes="(max-width: 700px) 76vw, 34vw"
-              className="v3-portrait-image"
-              priority={false}
-            />
-            <Image
-              src="/portfolio/scholarship-forum-2026-third-place.webp"
-              alt=""
-              fill
-              sizes="(max-width: 700px) 76vw, 34vw"
-              className="v3-award-transition-image"
-              loading="lazy"
-            />
-          </button>
-          <figcaption className="v3-photo-caption">
-            {showAward
-              ? (isLao ? "ລາງວັນ ISF 2026 ↔" : "ISF 2026 award ↔")
-              : "Sikunya Phommavanh / ALIC"}
-          </figcaption>
+            <motion.span
+              className="v3-portrait-layer v3-student-portrait-layer"
+              initial={false}
+              animate={{ opacity: showSuit ? 0 : 1 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.4, ease: "easeInOut" }}
+            >
+              <Image
+                src="/portfolio/alic-portrait.webp"
+                alt=""
+                fill
+                sizes="(max-width: 700px) 76vw, 34vw"
+                className="v3-portrait-image"
+                priority={false}
+              />
+            </motion.span>
+            <motion.span
+              className="v3-portrait-layer v3-suit-portrait-layer"
+              initial={false}
+              animate={{ opacity: showSuit ? 1 : 0 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.4, ease: "easeInOut" }}
+              aria-hidden="true"
+            >
+              <Image
+                src="/portfolio/alic-suit.png"
+                alt=""
+                fill
+                sizes="(max-width: 700px) 76vw, 34vw"
+                className="v3-portrait-image"
+                loading="lazy"
+              />
+            </motion.span>
+          </motion.button>
+          <figcaption className="v3-photo-caption">Sikunya Phommavanh / ALIC</figcaption>
         </motion.figure>
       </div>
 
