@@ -1,0 +1,115 @@
+<!doctype html><html lang=lo><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ALIC • RFID Door Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#081014;color:#effaf7;font:15px Arial,"Noto Sans Lao",sans-serif;--m:#65f5cf}main{max-width:1200px;margin:auto;padding:20px}header,.tools,.tray,.pair{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #25373c;padding-bottom:16px}b{color:var(--m)}h1{font-size:clamp(24px,3vw,38px);margin:5px 0;letter-spacing:-1px}small{font:12px monospace;letter-spacing:2px;color:var(--m)}button{font:inherit;color:inherit;cursor:pointer;border:1px solid #35484e;background:#122026;border-radius:10px;padding:10px 15px}button:hover,button.on{color:var(--m);border-color:var(--m)}#stage{position:relative;background:radial-gradient(ellipse,#1b393d,transparent 68%),radial-gradient(#294149 1px,transparent 1px) center/24px 24px;overflow:hidden;border-radius:18px;margin:14px 0}canvas{display:block;width:100%;height:clamp(440px,60vh,700px);touch-action:none;cursor:grab}.tray{justify-content:center;gap:20px}.tag{touch-action:none;user-select:none;position:relative;width:155px;height:92px;text-align:left;background:linear-gradient(125deg,#dafff0,#6de1bd);color:#092924;border:0;box-shadow:0 5px 14px #0005;font:bold 15px Arial;cursor:grab}.tag:hover{color:#092924;filter:brightness(1.1)}.tag:after{content:' ))) ';position:absolute;right:13px;top:13px}.tag span{display:block;margin-top:16px;font:11px monospace;letter-spacing:1px}#bad{background:linear-gradient(120deg,#ffe6d8,#ff9b87)}#msg{text-align:center;min-height:26px;margin:12px 0;color:var(--m)}#note{text-align:center;color:#acc3c7;margin:14px auto;max-width:760px;line-height:1.7}#hit{position:absolute;transform:translate(-50%,-50%);border:2px dashed #6affdc;border-radius:16px;width:56px;height:70px;pointer-events:none;box-shadow:0 0 24px #57ffce55}#hit.hot{background:#58fad777}#hit[hidden]{display:none}.drag{position:fixed;pointer-events:none;z-index:9;transform:translate(-50%,-50%) rotate(-9deg) scale(.8);opacity:.9}footer{text-align:center;color:#90a8b0;font-size:13px}@media(max-width:650px){main{padding:10px}.tools{gap:5px}button{padding:8px;font-size:13px}.tray{gap:10px}.tag{width:42vw;height:82px;font-size:13px}canvas{height:400px}#msg{font-size:14px}}
+</style>
+<main><header><div><small>ALIC / HARDWARE LAB</small><h1>RFID <b>Door Lock</b></h1></div><div class=tools><button id=front class=on>ດ້ານໜ້າ</button><button id=inside>ວົງຈອນພາຍໃນ</button><button id=labels class=on>ປ້າຍຊື່</button><button id=reset>↺ Reset</button></div></header>
+<div id=stage><canvas aria-label="ໂມເດວ 3D ປະຕູ RFID"></canvas><div id=hit></div></div>
+<div id=msg role=status></div><div class=tray><button class=tag id=good>ALIC / PASS<span>✓ ບັດອະນຸຍາດ</span></button><button class=tag id=bad>GUEST<span>× ບັດບໍ່ອະນຸຍາດ</span></button></div>
+<div id=note></div><footer>ລາກພື້ນຫຼັງເພື່ອໝູນໂມເດວ · ກົດປ້າຍຊື່ເພື່ອເບິ່ງໜ້າທີ່</footer></main>
+<script>
+const $=id=>document.getElementById(id),cv=document.querySelector('canvas'),c=cv.getContext('2d'),m='#60ffce',reduce=matchMedia('(prefers-reduced-motion: reduce)')
+let W,H,S,yaw=.32,pitch=.24,Y=yaw,P=pitch,door=0,D=0,cut=false,show=true,state=0,frame=0,last=0,parts=[],target,timer,drag=null,orbit=null
+const sin=Math.sin,cos=Math.cos
+function project([x,y,z]){let d=z*cos(yaw)-x*sin(yaw);return [W/2+S*(x*cos(yaw)+z*sin(yaw)),H*.50+S*(d*sin(pitch)-y*cos(pitch)),d*cos(pitch)+y*sin(pitch)]}
+function path(points,color,width=1,fill=false){c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));if(fill){c.closePath();c.fillStyle=color;c.fill()}else{c.strokeStyle=color;c.lineWidth=width;c.lineCap=c.lineJoin='round';c.stroke()}}
+function line(a,color,w=2){path(a.map(project),color,w)}
+function ball(p,r,color,glow=false){let [x,y]=project(p);c.save();if(glow){c.shadowBlur=22;c.shadowColor=color}c.fillStyle=color;c.beginPath();c.arc(x,y,r*S,0,7);c.fill();c.restore()}
+function face(points,col){let q=points.map(project);path(q,col,0,true);path([...q,q[0]],'#08172025',.7)}
+function box(x,y,z,w,h,d,col,rot=0){let v=[];for(let i=0;i<8;i++){let a=(i&1?1:-1)*w/2,b=(i&4?1:-1)*d/2;v.push([x+a*cos(rot)+b*sin(rot),y+(i&2?1:-1)*h/2,z+b*cos(rot)-a*sin(rot)])}
+let faces=[[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]]
+faces.forEach((f,i)=>{let q=f.map(j=>project(v[j])),a=q[0],b=q[1],e=q[2];if((b[0]-a[0])*(e[1]-a[1])-(b[1]-a[1])*(e[0]-a[0])>0){let k=[.65,.94,.5,1.08,.77,.8][i];face(f.map(j=>v[j]),'rgb('+col.match(/../g).map(t=>Math.min(255,Math.round(parseInt(t,16)*k))).join(',')+')')}})}
+function lcd(){let a=project([-2.82,1.45,1.59]),b=project([-.62,1.45,1.59]),d=project([-2.82,.77,1.59]);c.save();c.transform((b[0]-a[0])/220,(b[1]-a[1])/220,(d[0]-a[0])/68,(d[1]-a[1])/68,a[0],a[1]);c.fillStyle='#123de1';c.fillRect(0,0,220,68);c.fillStyle='#c1fcff';c.font='bold 21px monospace';let msg=state===1?['WELCOME','Access Granted']:state===-1?['BLOCKED!','Card Rejected']:['Scan your card',''];msg.forEach((s,i)=>c.fillText(s,10,26+i*28));c.restore()}
+const frontParts=[
+['LCD 16×2',[-1.8,1.1,1.6],'ຈໍສະແດງຄຳແນະນຳ ແລະ ຜົນການສະແກນ.'],
+['RFID Reader',[-.23,.03,1.67],'ເຄື່ອງອ່ານຮັບລະຫັດຈາກບັດທີ່ມາແຕະ.'],
+['LED',[1.86,1.66,1.25],'ໄຟຂຽວສະແດງວ່າຜ່ານ ໄຟແດງສະແດງວ່າບໍ່ຜ່ານ.'],
+['Door',[2.83,-.7,1.23],'ບານປະຕູເປີດເມື່ອບັດຜ່ານ ແລ້ວປິດອັດຕະໂນມັດ.']]
+const inner=[
+['Controller',[-1.95,.48,-.55],'ບອດຄວບຄຸມກວດສິດຂອງບັດ ແລະ ສັ່ງງານຈໍ ໄຟ ແລະ ເຊີໂວ.'],
+['Breadboard',[-1.68,-1.32,.58],'ບອດສຳລັບຕໍ່ວົງຈອນ ແລະ ກະຈາຍໄຟໃຫ້ອຸປະກອນ.'],
+['Servo',[2.55,1.15,.6],'ມໍເຕີເຊີໂວໝູນແກນເພື່ອເປີດ ແລະ ປິດປະຕູ.'],
+['Battery pack',[1.45,-1.25,.4],'ຊຸດແບັດເຕີຣີຈ່າຍໄຟໃຫ້ວົງຈອນ.']]
+function draw(){
+c.clearRect(0,0,W,H)
+S=Math.min(W/(W<620?8.6:12),H/(W<620?9:6.9))
+let white='e7e8df',ink='172632'
+for(let i=-5;i<=5;i++){line([[i,-2.17,-3],[i,-2.17,3]],'#45878142',1);line([[-5,-2.17,i*.6],[5,-2.17,i*.6]],'#45878142',1)}
+box(0,-2,0,7.4,.27,4.3,'598747')
+box(0,-1.8,0,6.5,.17,3.1,white)
+box(0,.12,-1.37,6.4,3.9,.15,white)
+box(yaw>0?3.14:-3.14,.1,0,.14,3.8,2.8,white)
+if(cut){
+box(-1.9,.31,-.84,1.95,1.64,.18,'0e7882')
+box(-1.9,.35,-.68,.68,.85,.16,ink)
+box(-2.57,.8,-.64,.47,.46,.25,'a9b7bb')
+for(let i=0;i<12;i++)for(let y of [-.37,1])ball([-2.65+i*.14,y,-.71],.042,'#fbd584')
+box(-1.7,-1.53,.45,2.12,.28,1.33,'faf9ed')
+for(let i=0;i<14;i++)for(let j=0;j<7;j++)ball([-2.57+i*.13,-1.38,.02+j*.14],.022,'#44515a')
+box(1.45,-1.51,.1,1.9,.28,1.98,ink)
+for(let x of [1.02,1.87]){box(x,-1.13,.08,.73,.53,1.67,'317eef');ball([x,-1.14,.93],.29,'#285bc4');ball([x,-1.14,.98],.11,'#d4dce6')}
+box(2.53,1.14,.53,1,.65,.65,'252835')
+box(2.48,1.55,.54,.95,.1,.16,'f5e7bb',door)
+;['#fe4f60','#142534','#ffc554','#326aff','#44d0ae','#8947ee'].forEach((col,i)=>{let a=[];for(let j=0;j<=20;j++){let t=j/20;a.push([-1.5+i*.08+t*(i<3?3.8:2.7),.86-t*(i<3?-.18:2.17)+sin(t*3.14)*(.24+i*.1),-.61+t*1.07+i*.05])}line(a,col,Math.max(1.5,S*.045))})
+for(let i=0;i<4;i++)line([[-2.4+i*.23,-.32,-.64],[-2.4+i*.23,-.67,.45],[-2.4+i*.23,-1.38,.45]],['#419be9','#e64254','#ffa246','#343e53'][i],2)
+}else{
+box(yaw>0?-3.14:3.14,.1,0,.14,3.8,2.8,white)
+box(0,2,0,6.5,.13,2.97,'fbfaf2')
+box(-1.73,.1,1.31,2.94,3.8,.15,white)
+box(-1.72,1.11,1.42,2.7,1,.09,'14604e')
+box(-1.72,1.11,1.51,2.38,.82,.13,'101c25');lcd()
+for(let x of [-2.96,-.48])for(let y of [.73,1.48])ball([x,y,1.49],.052,'#b6c6c4')
+box(-1.89,-.64,1.42,2.16,1.72,.04,'44635b')
+ball([-1.9,-.72,1.5],.55,'#b98a61')
+for(let x of [-2.32,-1.48])ball([x,-.33,1.49],.2,'#bd9168')
+ball([-1.89,-.86,1.53],.22,'#f4e2c7')
+for(let x of [-2.1,-1.68])ball([x,-.65,1.54],.054,'#202129')
+ball([-1.89,-.82,1.55],.075,'#281c17')
+box(-1.89,.19,1.51,2.17,.08,.09,'b52338')
+box(-.23,.03,1.54,.62,1.11,.12,'12517e')
+for(let i=0;i<4;i++){let r=.26-i*.035;line([[-.23-r,.39,1.63],[-.23+r,.39,1.63],[-.23+r,-.35,1.63],[-.23-r,-.35,1.63],[-.23-r,.39,1.63]],'#9bdefb',1)}
+box(1.45,1.67,1.15,3.42,.64,.2,white)
+let a=door*1.48
+function panel(u,v,w,h,col,z=.04){box(2.89-u*cos(a)-z*sin(a),v,1.1-u*sin(a)+z*cos(a),w,h,.09,col,-a)}
+panel(1.27,-.19,2.54,3.03,'fff9ec')
+for(let u of [.13,2.42])panel(u,-.18,.067,2.84,'c11d35',.13)
+panel(1.27,1.2,2.35,.08,'c11d35',.13)
+panel(2.2,-.27,.16,.14,'d0a259',.2)
+for(let x of [.16,3.02])box(x,-.19,1.13,.26,3.07,.3,white)
+ball([1.27,1.66,1.29],.109,state===1?'#40ff8a':'#397655',state===1)
+ball([1.86,1.66,1.29],.109,state===-1?'#ff283c':'#93434a',state===-1)
+for(let x of [-3.46,3.46]){box(x,-1.55,0,.08,.11,3.96,'b5814e');for(let i=-4;i<=4;i++)box(x,-1.4,i*.44,.14,.97,.23,'dcb47e')}
+}
+target=project([-.23,.03,1.66]);$('hit').hidden=cut||state!==0
+$('hit').style.left=target[0]+'px';$('hit').style.top=target[1]+'px'
+parts=[]
+if(show)(cut?inner:frontParts).forEach(([name,p,desc],i)=>{
+let right=i>1,x=right?W-8:8,y=W<620?(i%2?H-29:29):H*(i%2?.76:.23)
+c.font='bold '+(W<620?12:14)+'px Arial'
+let w=c.measureText(name).width+24,l=right?x-w:x,q=project(p)
+path([q,[right?l-10:l+w+10,y],[right?l:l+w,y]],m,1.3);ball(p,.049,m)
+c.fillStyle='#0a191f';c.strokeStyle='#43887b';c.beginPath();c.roundRect(l,y-17,w,34,8);c.fill();c.stroke();c.fillStyle='#e1fffa';c.fillText(name,l+12,y+5);parts.push({l,y,w,desc})
+})
+}
+let ratio
+function resize(){W=cv.clientWidth;H=cv.clientHeight;ratio=Math.min(devicePixelRatio,2);cv.width=W*ratio;cv.height=H*ratio;c.setTransform(ratio,0,0,ratio,0,0);draw()}
+function tick(t){frame=0;let k=reduce.matches?1:1-Math.exp(-Math.min(45,t-last)/125);last=t;yaw+=(Y-yaw)*k;pitch+=(P-pitch)*k;door+=(D-door)*k;draw();if(Math.abs(Y-yaw)+Math.abs(P-pitch)+Math.abs(D-door)>.0005)run()}
+function run(){if(!frame)frame=requestAnimationFrame(tick)}
+function home(){clearTimeout(timer);D=state=0;$('msg').textContent='ລາກບັດໄປຫາກອບສີຂຽວ ຫຼື ກົດບັດເພື່ອສະແກນ';$('msg').style.color=m;run()}
+function view(v){cut=v;Y=v?-.23:.32;P=v?.53:.24;$('inside').classList.toggle('on',v);$('front').classList.toggle('on',!v);$('note').textContent=v?'ພາບຕັດສະແດງການຕໍ່ວົງຈອນໂດຍປະມານ':'RFID → Controller → LCD / LED → Servo';run()}
+$('front').onclick=()=>view(false);$('inside').onclick=()=>view(true)
+$('reset').onclick=()=>{home();view(false);show=true;$('labels').classList.add('on')}
+$('labels').onclick=()=>{$('labels').classList.toggle('on',show=!show);run()}
+function scan(ok){clearTimeout(timer);if(cut)view(false);state=ok?1:-1;D=ok?1:0;$('msg').style.color=ok?m:'#ff998a';$('msg').textContent=ok?'✓ ຜ່ານ • ປະຕູເປີດ ແລະ ຈະປິດໃນ 5 ວິນາທີ':'× ບັດບໍ່ຜ່ານ • ປະຕູລັອກ';run();timer=setTimeout(home,ok?5000:2400)}
+cv.onpointerdown=e=>{let p=parts.find(a=>e.offsetX>=a.l&&e.offsetX<=a.l+a.w&&Math.abs(e.offsetY-a.y)<20);if(p){$('note').textContent=p.desc;return}orbit=[e.clientX,e.clientY,Y,P];cv.setPointerCapture(e.pointerId)}
+cv.onpointermove=e=>{if(orbit){Y=Math.max(-.69,Math.min(.69,orbit[2]+(e.clientX-orbit[0])*.006));P=Math.max(.03,Math.min(.8,orbit[3]+(e.clientY-orbit[1])*.005));run()}}
+cv.onlostpointercapture=cv.onpointercancel=cv.onpointerup=()=>orbit=null
+for(let b of document.querySelectorAll('.tag')){
+b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();scan(b.id==='good')}}
+b.onclick=e=>{if(e.detail===0)scan(b.id==='good')}
+b.onpointerdown=e=>{if(drag||e.button!==0)return;if(cut)view(false);home();b.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,id:e.pointerId}}
+b.onpointermove=e=>{if(!drag||drag.id!==e.pointerId)return;let r=cv.getBoundingClientRect();if(!drag.img&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>5){let g=drag.img=b.cloneNode(true);g.classList.add('drag');g.tabIndex=-1;document.body.append(g)}if(drag.img){drag.img.style.left=e.clientX+'px';drag.img.style.top=e.clientY+'px';drag.ok=Math.hypot(e.clientX-r.left-target[0],e.clientY-r.top-target[1])<64;$('hit').classList.toggle('hot',drag.ok)}}
+b.onpointerup=e=>{if(drag&&drag.id===e.pointerId){let ok=!drag.img||drag.ok;cancel();if(ok)scan(b.id==='good')}}
+b.onpointercancel=b.onlostpointercapture=cancel}
+function cancel(){drag?.img?.remove();drag=null;$('hit').classList.remove('hot')}
+window.onblur=()=>{cancel();orbit=null};window.onresize=resize;resize();view(false);home()
+</script></html>
