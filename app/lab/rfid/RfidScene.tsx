@@ -68,6 +68,8 @@ type CardAnimation = {
 };
 type LedChannel = {
   color: number;
+  idleColor: THREE.Color;
+  activeColor: THREE.Color;
   light: THREE.PointLight | null;
   glow: THREE.Sprite | null;
   glowMaterial: THREE.SpriteMaterial | null;
@@ -109,22 +111,37 @@ function lcdCells(value: string) {
   return cells;
 }
 
+function createLedChannel(color: number, idleColor: number): LedChannel {
+  return {
+    color,
+    idleColor: new THREE.Color(idleColor),
+    activeColor: new THREE.Color(color),
+    light: null,
+    glow: null,
+    glowMaterial: null,
+    materials: [],
+    value: 0,
+    target: 0,
+  };
+}
+
 function createLedChannels(): LedChannels {
   return {
-    green: { color: 0x25ff9d, light: null, glow: null, glowMaterial: null, materials: [], value: 0, target: 0 },
-    red: { color: 0xff234b, light: null, glow: null, glowMaterial: null, materials: [], value: 0, target: 0 },
+    green: createLedChannel(0x08ff3b, 0x041208),
+    red: createLedChannel(0xff2038, 0x170608),
   };
 }
 
 function updateLedChannel(channel: LedChannel, delta: number) {
-  channel.value = THREE.MathUtils.damp(channel.value, channel.target, 16, delta);
-  if (Math.abs(channel.target - channel.value) < 0.004) channel.value = channel.target;
-  const emissiveIntensity = 0.07 + channel.value * 1.95;
+  channel.value = THREE.MathUtils.damp(channel.value, channel.target, 26, delta);
+  if (Math.abs(channel.target - channel.value) < 0.003) channel.value = channel.target;
+  const emissiveIntensity = channel.value * 5.2;
   for (let index = 0; index < channel.materials.length; index++) {
+    channel.materials[index].color.lerpColors(channel.idleColor, channel.activeColor, channel.value);
     channel.materials[index].emissiveIntensity = emissiveIntensity;
   }
-  if (channel.light) channel.light.intensity = channel.value * 2.05;
-  if (channel.glowMaterial) channel.glowMaterial.opacity = channel.value * 0.58;
+  if (channel.light) channel.light.intensity = channel.value * 4.8;
+  if (channel.glowMaterial) channel.glowMaterial.opacity = channel.value * 0.9;
   return channel.value !== channel.target;
 }
 
@@ -301,8 +318,8 @@ function cloneModel(source: THREE.Group): SceneModel {
     wallColliders,
     occluders,
     ownedMaterials,
-    greenEmitter: isolateEmitter("Detail.073"),
-    redEmitter: isolateEmitter("Detail.074"),
+    greenEmitter: isolateEmitter("Detail073"),
+    redEmitter: isolateEmitter("Detail074"),
   };
 }
 
@@ -580,9 +597,9 @@ function RfidWorld(props: Props) {
     const glowContext = glowCanvas.getContext("2d");
     if (glowContext) {
       const gradient = glowContext.createRadialGradient(64, 64, 0, 64, 64, 64);
-      gradient.addColorStop(0, "rgba(255,255,255,0.32)");
-      gradient.addColorStop(0.16, "rgba(255,255,255,0.2)");
-      gradient.addColorStop(0.48, "rgba(255,255,255,0.045)");
+      gradient.addColorStop(0, "rgba(255,255,255,0.52)");
+      gradient.addColorStop(0.16, "rgba(255,255,255,0.38)");
+      gradient.addColorStop(0.48, "rgba(255,255,255,0.11)");
       gradient.addColorStop(1, "rgba(255,255,255,0)");
       glowContext.fillStyle = gradient;
       glowContext.fillRect(0, 0, 128, 128);
@@ -592,23 +609,28 @@ function RfidWorld(props: Props) {
     glowTexture.minFilter = THREE.LinearFilter;
     glowTexture.magFilter = THREE.LinearFilter;
 
-    const makeChannel = (object: THREE.Object3D | null, color: number, name: string): LedChannel => {
-      const channel: LedChannel = { color, light: null, glow: null, glowMaterial: null, materials: [], value: 0, target: 0 };
+    const makeChannel = (object: THREE.Object3D | null, color: number, idleColor: number, name: string): LedChannel => {
+      const channel = createLedChannel(color, idleColor);
       if (!(object instanceof THREE.Mesh)) return channel;
 
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) {
         if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+        material.color.copy(channel.idleColor);
         material.emissive.setHex(color);
-        material.emissiveIntensity = 0.07;
+        material.emissiveIntensity = 0;
+        material.toneMapped = false;
         channel.materials.push(material);
       }
 
-      const light = new THREE.PointLight(color, 0, 2.4, 2);
+      const bounds = new THREE.Box3().setFromObject(object);
+      const lensSize = bounds.getSize(new THREE.Vector3());
+      const glowDiameter = Math.max(lensSize.x, lensSize.y) * 4.2;
+      const light = new THREE.PointLight(color, 0, 1.25, 2);
       light.name = name;
       light.castShadow = false;
-      const worldPosition = new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3());
-      worldPosition.add(new THREE.Vector3(0, 0, 0.18));
+      const worldPosition = bounds.getCenter(new THREE.Vector3());
+      worldPosition.add(new THREE.Vector3(0, 0, 0.12));
       light.position.copy(currentModel.scene.worldToLocal(worldPosition));
       currentModel.scene.add(light);
 
@@ -618,14 +640,14 @@ function RfidWorld(props: Props) {
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
-        depthTest: false,
+        depthTest: true,
         depthWrite: false,
         toneMapped: false,
       });
       const glow = new THREE.Sprite(glowMaterial);
       glow.name = `${name}_Sprite`;
       glow.position.copy(light.position);
-      glow.scale.set(1.2, 1.2, 1);
+      glow.scale.set(glowDiameter, glowDiameter, 1);
       glow.renderOrder = 6;
       currentModel.scene.add(glow);
       channel.light = light;
@@ -635,8 +657,8 @@ function RfidWorld(props: Props) {
     };
 
     const channels: LedChannels = {
-      green: makeChannel(currentModel.greenEmitter, 0x25ff9d, "RFID_Lab_Green_LED_Glow"),
-      red: makeChannel(currentModel.redEmitter, 0xff234b, "RFID_Lab_Red_LED_Glow"),
+      green: makeChannel(currentModel.greenEmitter, 0x08ff3b, 0x041208, "RFID_Lab_Green_LED_Glow"),
+      red: makeChannel(currentModel.redEmitter, 0xff2038, 0x170608, "RFID_Lab_Red_LED_Glow"),
     };
     ledChannelsRef.current = channels;
     invalidate();
