@@ -6,10 +6,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RFID_COMPONENTS, type AnnotationBindings, type CameraCommand, type CameraPreset, type RfidCard, type RfidComponentId, type RfidView } from "./rfidComponents";
+import { RFID_COMPONENT_REGISTRY } from "./rfidComponentRegistry";
 
 type Metrics = { fps: number; frameTime: number; drawCalls: number; triangles: number };
+type ExplosionCommand = { id: number; progress: number; animate: boolean };
 type Props = {
   cameraCommand: CameraCommand;
+  componentFocus: { id: number; componentId: RfidComponentId | null };
   doorOpen: boolean;
   lcdLines: [string, string];
   activeLed: "off" | "green" | "red";
@@ -17,10 +20,16 @@ type Props = {
   highlightedAnnotation: RfidComponentId | null;
   annotations: AnnotationBindings;
   resetKey: number;
+  reducedMotion: boolean;
   canInteract: boolean;
+  explosionCommand: ExplosionCommand;
+  onExplosionProgress: (id: number, progress: number) => void;
+  onExplosionComplete: (id: number, progress: number) => void;
   onCardScan: (card: RfidCard) => void;
   onCardSelect: (card: RfidCard) => void;
   onCardDrag: (dragging: boolean) => void;
+  onComponentSelect: (id: RfidComponentId) => void;
+  onComponentHover: (id: RfidComponentId | null) => void;
   onReaderApproach: (near: boolean) => void;
   onDoorSettled: (open: boolean) => void;
   onReady: () => void;
@@ -28,9 +37,11 @@ type Props = {
 };
 
 type CardBounds = { center: THREE.Vector3; size: THREE.Vector3 };
+type FocusMaterialEntry = { mesh: THREE.Mesh; original: THREE.Material | THREE.Material[]; muted: THREE.Material | THREE.Material[]; componentIds: Set<RfidComponentId> };
 type SceneModel = {
   scene: THREE.Group;
-  targets: Record<RfidComponentId, THREE.Object3D | null>;
+  targets: Record<RfidComponentId, THREE.Object3D[]>;
+  focusMaterials: FocusMaterialEntry[];
   doorPivot: THREE.Object3D | null;
   cards: Record<RfidCard, THREE.Object3D | null>;
   cardOrigins: Record<RfidCard, THREE.Vector3>;
@@ -78,6 +89,13 @@ type LedChannel = {
   target: number;
 };
 type LedChannels = { green: LedChannel; red: LedChannel };
+type ExplosionEntry = { object: THREE.Object3D; origin: THREE.Vector3; orientation: THREE.Quaternion; scale: THREE.Vector3; offset: THREE.Vector3; layer: "structure" | "electronics" };
+type OpacitySnapshot = { material: THREE.Material; opacity: number; transparent: boolean; depthWrite: boolean; fading: boolean };
+type ExplosionPlan = { entries: ExplosionEntry[]; wireMaterials: OpacitySnapshot[] };
+type ExplosionTween = { id: number; from: number; to: number; elapsed: number; duration: number };
+type ExplosionCameraSnapshot = { position: THREE.Vector3; target: THREE.Vector3 };
+type ExplosionCameraPath = { fromProgress: number; toProgress: number; fromPosition: THREE.Vector3; toPosition: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3 };
+type CameraTween = { fromPosition: THREE.Vector3; toPosition: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; elapsed: number; duration: number; clearFocusSnapshot?: boolean; restoreMinDistance?: number };
 type CaptureTarget = EventTarget & {
   setPointerCapture?: (pointerId: number) => void;
   releasePointerCapture?: (pointerId: number) => void;
@@ -90,6 +108,8 @@ const CAMERA_PRESETS: Record<CameraPreset, { position: [number, number, number];
   circuit: { position: [3.1, 7.8, -8.3], target: [0, 1.32, -1.05] },
   reset: { position: [4.25, 6.7, 11.35], target: [0, 1.42, 0] },
 };
+const CIRCUIT_CAMERA_POSITION = new THREE.Vector3(...CAMERA_PRESETS.circuit.position);
+const CIRCUIT_CAMERA_TARGET = new THREE.Vector3(...CAMERA_PRESETS.circuit.target);
 
 function isWithin(object: THREE.Object3D, ancestor: THREE.Object3D | null) {
   if (!ancestor) return false;
@@ -99,6 +119,79 @@ function isWithin(object: THREE.Object3D, ancestor: THREE.Object3D | null) {
     current = current.parent;
   }
   return false;
+}
+
+function setBoundsFromObjects(objects: readonly THREE.Object3D[], output: THREE.Box3, scratch: THREE.Box3) {
+  output.makeEmpty();
+  for (const object of objects) output.union(scratch.setFromObject(object));
+  return output;
+}
+
+function selectVisibleFocusDirection(
+  preferred: THREE.Vector3,
+  center: THREE.Vector3,
+  distance: number,
+  targets: readonly THREE.Object3D[],
+  occluders: THREE.Object3D[],
+  raycaster: THREE.Raycaster,
+) {
+  const directions = [
+    preferred,
+    preferred.clone().negate(),
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(1, 0.32, 1).normalize(),
+    new THREE.Vector3(-1, 0.32, 1).normalize(),
+    new THREE.Vector3(1, 0.32, -1).normalize(),
+    new THREE.Vector3(-1, 0.32, -1).normalize(),
+    new THREE.Vector3(0.08, 1, 0.08).normalize(),
+  ];
+  const origin = new THREE.Vector3();
+  const rayDirection = new THREE.Vector3();
+  const hits: THREE.Intersection[] = [];
+  let bestDirection = preferred;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const candidate of directions) {
+    origin.copy(center).addScaledVector(candidate, distance);
+    rayDirection.copy(center).sub(origin).normalize();
+    raycaster.set(origin, rayDirection);
+    raycaster.near = 0.02;
+    raycaster.far = distance - 0.04;
+    hits.length = 0;
+    raycaster.intersectObjects(occluders, false, hits);
+    const targetHit = hits.find((hit) => targets.some((target) => isWithin(hit.object, target)));
+    const blocker = hits.find((hit) => !targets.some((target) => isWithin(hit.object, target))
+      && (!targetHit || hit.distance < targetHit.distance - 0.015));
+    const preferencePenalty = (1 - THREE.MathUtils.clamp(candidate.dot(preferred), -1, 1)) * 0.24;
+    const score = blocker ? 3 + (distance - blocker.distance) / distance + preferencePenalty : preferencePenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      bestDirection = candidate;
+      if (!blocker) break;
+    }
+  }
+
+  return bestDirection;
+}
+
+function applyFocusMaterials(model: SceneModel, focusedId: RfidComponentId | null) {
+  for (const entry of model.focusMaterials) {
+    if (!focusedId || entry.componentIds.has(focusedId)) {
+      entry.mesh.material = entry.original;
+      continue;
+    }
+    const sourceMaterials = Array.isArray(entry.original) ? entry.original : [entry.original];
+    const mutedMaterials = Array.isArray(entry.muted) ? entry.muted : [entry.muted];
+    for (let index = 0; index < sourceMaterials.length; index++) {
+      const source = sourceMaterials[index] as THREE.Material & { color?: THREE.Color };
+      const muted = mutedMaterials[index] as THREE.Material & { color?: THREE.Color };
+      if (source.color && muted.color) muted.color.copy(source.color).multiplyScalar(0.42);
+    }
+    entry.mesh.material = entry.muted;
+  }
 }
 
 function lcdCells(value: string) {
@@ -290,8 +383,52 @@ function cloneModel(source: THREE.Group): SceneModel {
       : normalAxis;
   }
 
-  const targets = {} as Record<RfidComponentId, THREE.Object3D | null>;
-  for (const component of RFID_COMPONENTS) targets[component.id] = scene.getObjectByName(component.objectName) ?? null;
+  const targets = {} as Record<RfidComponentId, THREE.Object3D[]>;
+  for (const component of RFID_COMPONENTS) {
+    const metadata = RFID_COMPONENT_REGISTRY.find((entry) => entry.id === component.registryId);
+    targets[component.id] = metadata?.runtimeTransformTargets
+      .map((name) => scene.getObjectByName(name))
+      .filter((object): object is THREE.Object3D => object !== undefined) ?? [];
+  }
+  const focusMeshes = new Map<THREE.Mesh, FocusMaterialEntry>();
+  const mutedMaterialsBySource = new Map<THREE.Material, THREE.Material>();
+  const mutedMaterialSets = new Map<string, THREE.Material[]>();
+  const getMutedMaterial = (sourceMaterial: THREE.Material) => {
+    let muted = mutedMaterialsBySource.get(sourceMaterial);
+    if (!muted) {
+      muted = sourceMaterial.clone();
+      mutedMaterialsBySource.set(sourceMaterial, muted);
+      ownedMaterials.push(muted);
+    }
+    return muted;
+  };
+  for (const component of RFID_COMPONENTS) {
+    if (component.id === "lcd" || component.id === "green-led" || component.id === "red-led") continue;
+    for (const target of targets[component.id]) {
+      target.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const existing = focusMeshes.get(object);
+        if (existing) {
+          existing.componentIds.add(component.id);
+          return;
+        }
+        const original = object.material;
+        let muted: THREE.Material | THREE.Material[];
+        if (Array.isArray(original)) {
+          const setKey = original.map((material) => material.uuid).join("|");
+          let sharedSet = mutedMaterialSets.get(setKey);
+          if (!sharedSet) {
+            sharedSet = original.map(getMutedMaterial);
+            mutedMaterialSets.set(setKey, sharedSet);
+          }
+          muted = sharedSet;
+        } else {
+          muted = getMutedMaterial(original);
+        }
+        focusMeshes.set(object, { mesh: object, original, muted, componentIds: new Set([component.id]) });
+      });
+    }
+  }
   const ignored = [cardNodes.authorized, cardNodes.unauthorized].filter((item): item is THREE.Object3D => item !== null);
   const occluders: THREE.Object3D[] = [];
   const wallColliders: THREE.Mesh[] = [];
@@ -306,6 +443,7 @@ function cloneModel(source: THREE.Group): SceneModel {
   return {
     scene,
     targets,
+    focusMaterials: [...focusMeshes.values()],
     doorPivot: scene.getObjectByName("DoorPivot") ?? null,
     cards: cardNodes,
     cardOrigins,
@@ -323,12 +461,97 @@ function cloneModel(source: THREE.Group): SceneModel {
   };
 }
 
+const STATIC_EXPLOSION_COMPONENTS = new Set([
+  "resistors",
+  "jumper-wires",
+  "grass-base",
+  "fence",
+  "decorative-tree-right",
+  "decorative-tree-left",
+]);
+
+function smoothStage(progress: number, start: number, end: number) {
+  const value = THREE.MathUtils.clamp((progress - start) / (end - start), 0, 1);
+  return value * value * (3 - 2 * value);
+}
+
+function createExplosionPlan(model: SceneModel): ExplosionPlan {
+  const entries: ExplosionEntry[] = [];
+  const roots: THREE.Object3D[] = [];
+
+  for (const component of RFID_COMPONENT_REGISTRY) {
+    if (STATIC_EXPLOSION_COMPONENTS.has(component.id)) continue;
+    const proposal = new THREE.Vector3(...component.proposedExplodedOffset);
+    if (proposal.lengthSq() < 1e-6) continue;
+    for (const runtimeName of component.runtimeRootNodeNames) {
+      const object = model.scene.getObjectByName(runtimeName);
+      if (!object || roots.some((root) => isWithin(object, root))) continue;
+      object.updateWorldMatrix(true, false);
+      const parent = object.parent;
+      const parentQuaternion = parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion();
+      const parentScale = parent?.getWorldScale(new THREE.Vector3()) ?? new THREE.Vector3(1, 1, 1);
+      const bounds = component.boundingBox.size;
+      const projectedSpan = Math.abs(proposal.x / proposal.length()) * bounds[0]
+        + Math.abs(proposal.y / proposal.length()) * bounds[1]
+        + Math.abs(proposal.z / proposal.length()) * bounds[2];
+      const distance = Math.max(proposal.length() * 1.65, Math.min(projectedSpan * 0.16, 1.15));
+      const localOffset = proposal.setLength(distance)
+        .applyQuaternion(parentQuaternion.invert())
+        .divide(parentScale);
+      entries.push({
+        object,
+        origin: object.position.clone(),
+        orientation: object.quaternion.clone(),
+        scale: object.scale.clone(),
+        offset: localOffset,
+        layer: ["guardhouse", "entrance-trim", "door-hinge", "window", "decorative-figure"].includes(component.id)
+          ? "structure"
+          : "electronics",
+      });
+      roots.push(object);
+    }
+  }
+
+  const wireMaterials: OpacitySnapshot[] = [];
+  const wireComponent = RFID_COMPONENT_REGISTRY.find((component) => component.id === "jumper-wires");
+  const seenWireMeshes = new Set<THREE.Mesh>();
+  for (const runtimeName of wireComponent?.runtimeMeshNames ?? []) {
+    const object = model.scene.getObjectByName(runtimeName);
+    if (!(object instanceof THREE.Mesh) || seenWireMeshes.has(object)) continue;
+    seenWireMeshes.add(object);
+    const clone = (material: THREE.Material) => {
+      const copy = material.clone();
+      model.ownedMaterials.push(copy);
+      wireMaterials.push({ material: copy, opacity: copy.opacity, transparent: copy.transparent, depthWrite: copy.depthWrite, fading: false });
+      return copy;
+    };
+    object.material = Array.isArray(object.material) ? object.material.map(clone) : clone(object.material);
+  }
+
+  return { entries, wireMaterials };
+}
+
+function applyWireFade(materials: OpacitySnapshot[], fade: number) {
+  for (const snapshot of materials) {
+    const material = snapshot.material;
+    const shouldFade = fade > 0.001;
+    if (shouldFade !== snapshot.fading) {
+      snapshot.fading = shouldFade;
+      material.transparent = shouldFade ? true : snapshot.transparent;
+      material.depthWrite = shouldFade ? false : snapshot.depthWrite;
+      material.needsUpdate = true;
+    }
+    material.opacity = shouldFade ? snapshot.opacity * (1 - fade * 0.94) : snapshot.opacity;
+  }
+}
+
 function RfidWorld(props: Props) {
   const {
     activeLed,
     annotations,
     canInteract,
     cameraCommand,
+    componentFocus,
     doorOpen,
     highlightedAnnotation,
     lcdLines,
@@ -336,33 +559,50 @@ function RfidWorld(props: Props) {
     onCardScan,
     onCardSelect,
     onDoorSettled,
+    onComponentSelect,
+    onComponentHover,
+    onExplosionComplete,
+    onExplosionProgress,
     onMetrics,
     onReaderApproach,
     onReady,
     resetKey,
     showComponents,
+    explosionCommand,
+    reducedMotion,
   } = props;
   const gltf = useLoader(GLTFLoader, "/models/rfid/RFID-v2.glb");
   const { camera, clock, gl, invalidate, scene } = useThree();
   const model = useMemo(() => cloneModel(gltf.scene), [gltf]);
+  const explosionPlan = useMemo(() => createExplosionPlan(model), [model]);
   const modelRef = useRef(model);
   const controlsRef = useRef<OrbitControls | null>(null);
-  const cameraTweenRef = useRef<{
-    fromPosition: THREE.Vector3;
-    toPosition: THREE.Vector3;
-    fromTarget: THREE.Vector3;
-    toTarget: THREE.Vector3;
-    elapsed: number;
-  } | null>(null);
+  const cameraTweenRef = useRef<CameraTween | null>(null);
+  const focusRaycasterRef = useRef(new THREE.Raycaster());
+  const explosionProgressRef = useRef(0);
+  const explosionTweenRef = useRef<ExplosionTween | null>(null);
+  const explosionCameraSnapshotRef = useRef<ExplosionCameraSnapshot | null>(null);
+  const focusOverviewSnapshotRef = useRef<ExplosionCameraSnapshot | null>(null);
+  const lastComponentFocusCommandRef = useRef(0);
+  const explosionCameraPathRef = useRef<ExplosionCameraPath | null>(null);
+  const explosionDirtyRef = useRef(false);
+  const directExplosionCommandRef = useRef(0);
+  const lastExplosionCommandRef = useRef(0);
+  const explosionNotifyElapsedRef = useRef(0);
   const doorTargetRef = useRef(0);
   const doorSettledRef = useRef<boolean | null>(null);
   const dragRef = useRef<DragSession | null>(null);
   const proxyRefs = useRef<Partial<Record<RfidCard, THREE.Mesh>>>({});
+  const componentProxyRefs = useRef<Partial<Record<RfidComponentId, THREE.Mesh>>>({});
   const cardAnimationsRef = useRef<Partial<Record<RfidCard, CardAnimation>>>({});
   const readerHitboxRef = useRef<THREE.Mesh | null>(null);
   const readerHighlightRef = useRef<THREE.BoxHelper | null>(null);
-  const selectedHighlightRef = useRef<THREE.BoxHelper | null>(null);
-  const selectedTargetRef = useRef<THREE.Object3D | null>(null);
+  const selectedHighlightRef = useRef<THREE.Box3Helper | null>(null);
+  const highlightedBoundsRef = useRef(new THREE.Box3());
+  const boundsScratchRef = useRef(new THREE.Box3());
+  const componentCenterRef = useRef(new THREE.Vector3());
+  const componentSizeRef = useRef(new THREE.Vector3());
+  const highlightOpacityRef = useRef(0);
   const screenTexture = useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 2048;
@@ -431,7 +671,7 @@ function RfidWorld(props: Props) {
   useEffect(() => {
     screenTextureRef.current = screenTexture;
     const text1 = model.scene.getObjectByName("LCDText");
-    const text2 = model.scene.getObjectByName("LCDText.001");
+    const text2 = model.scene.getObjectByName("LCDText001");
     if (text1) text1.visible = false;
     if (text2) text2.visible = false;
 
@@ -462,7 +702,9 @@ function RfidWorld(props: Props) {
       screenMesh.renderOrder = 20;
       screenMesh.position.copy(center);
       screenMesh.quaternion.copy(parentQuaternion.multiply(worldQuaternion));
+      const lcdAssembly = model.scene.getObjectByName("LCD16x2");
       model.scene.add(screenMesh);
+      if (lcdAssembly) lcdAssembly.attach(screenMesh);
       screenMeshRef.current = screenMesh;
     }
 
@@ -490,6 +732,7 @@ function RfidWorld(props: Props) {
       readerHitbox.name = "RFIDReader_Scan_Hitbox";
       readerHitbox.position.copy(center);
       scene.add(readerHitbox);
+      model.reader.attach(readerHitbox);
       readerHitboxRef.current = readerHitbox;
       const outline = new THREE.BoxHelper(model.reader, 0x42e4c0);
       outline.visible = false;
@@ -497,8 +740,13 @@ function RfidWorld(props: Props) {
       readerHighlightRef.current = outline;
     }
 
-    const selectedOutline = new THREE.BoxHelper(new THREE.Object3D(), 0x6cf0d0);
+    const selectedOutline = new THREE.Box3Helper(new THREE.Box3(), 0x6cf0d0);
     selectedOutline.visible = false;
+    const outlineMaterial = selectedOutline.material as THREE.LineBasicMaterial;
+    outlineMaterial.transparent = true;
+    outlineMaterial.opacity = 0;
+    outlineMaterial.depthWrite = false;
+    outlineMaterial.toneMapped = false;
     scene.add(selectedOutline);
     selectedHighlightRef.current = selectedOutline;
     onReady();
@@ -506,12 +754,12 @@ function RfidWorld(props: Props) {
 
     return () => {
       if (screenMesh) {
-        model.scene.remove(screenMesh);
+        screenMesh.removeFromParent();
         screenMesh.geometry.dispose();
         (screenMesh.material as THREE.Material).dispose();
       }
       if (readerHitbox) {
-        scene.remove(readerHitbox);
+        readerHitbox.removeFromParent();
         readerHitbox.geometry.dispose();
         (readerHitbox.material as THREE.Material).dispose();
       }
@@ -546,12 +794,24 @@ function RfidWorld(props: Props) {
     controls.target.set(...CAMERA_PRESETS.reset.target);
     camera.position.set(...CAMERA_PRESETS.reset.position);
     camera.lookAt(controls.target);
+    const onControlStart = () => {
+      const tween = cameraTweenRef.current;
+      if (!tween) return;
+      cameraTweenRef.current = null;
+      if (tween.clearFocusSnapshot) {
+        focusOverviewSnapshotRef.current = null;
+        controls.minDistance = Math.min(8.2, Math.max(1.3, camera.position.distanceTo(controls.target) * 0.84));
+      }
+      invalidate();
+    };
     const onControlsChange = () => invalidate();
+    controls.addEventListener("start", onControlStart);
     controls.addEventListener("change", onControlsChange);
     controls.update();
     controlsRef.current = controls;
     invalidate();
     return () => {
+      controls.removeEventListener("start", onControlStart);
       controls.removeEventListener("change", onControlsChange);
       controls.dispose();
       controlsRef.current = null;
@@ -571,9 +831,168 @@ function RfidWorld(props: Props) {
       fromTarget: controls.target.clone(),
       toTarget: new THREE.Vector3(...preset.target),
       elapsed: 0,
+      duration: 0.62,
     };
     invalidate();
   }, [camera, cameraCommand, invalidate]);
+
+  useEffect(() => {
+    if (explosionCommand.id === 0 || explosionCommand.id === lastExplosionCommandRef.current) return;
+    lastExplosionCommandRef.current = explosionCommand.id;
+    const from = explosionProgressRef.current;
+    const to = THREE.MathUtils.clamp(explosionCommand.progress, 0, 1);
+    const controls = controlsRef.current;
+    cameraTweenRef.current = null;
+    if (!explosionCameraSnapshotRef.current && to > 0.0001) {
+      explosionCameraSnapshotRef.current = {
+        position: camera.position.clone(),
+        target: controls?.target.clone() ?? new THREE.Vector3(0, 1.42, 0),
+      };
+    }
+
+    if (Math.abs(to - from) > 0.0001 && explosionCameraSnapshotRef.current) {
+      const snapshot = explosionCameraSnapshotRef.current;
+      if (to > from && from < 0.22) {
+        const end = Math.min(to, 0.22);
+        explosionCameraPathRef.current = {
+          fromProgress: from,
+          toProgress: end,
+          fromPosition: camera.position.clone(),
+          toPosition: CIRCUIT_CAMERA_POSITION.clone(),
+          fromTarget: controls?.target.clone() ?? new THREE.Vector3(0, 1.42, 0),
+          toTarget: CIRCUIT_CAMERA_TARGET.clone(),
+        };
+      } else if (to < from && to < 0.22) {
+        const start = Math.min(from, 0.22);
+        explosionCameraPathRef.current = {
+          fromProgress: start,
+          toProgress: to,
+          fromPosition: camera.position.clone(),
+          toPosition: snapshot.position.clone(),
+          fromTarget: controls?.target.clone() ?? new THREE.Vector3(0, 1.42, 0),
+          toTarget: snapshot.target.clone(),
+        };
+      } else {
+        explosionCameraPathRef.current = null;
+      }
+    }
+
+    if (explosionCommand.animate && Math.abs(to - from) > 0.0001) {
+      explosionTweenRef.current = { id: explosionCommand.id, from, to, elapsed: 0, duration: 2.15 };
+      directExplosionCommandRef.current = 0;
+      if (controls) {
+        controls.enabled = false;
+        controls.enableDamping = false;
+      }
+    } else {
+      explosionTweenRef.current = null;
+      explosionProgressRef.current = to;
+      explosionDirtyRef.current = true;
+      directExplosionCommandRef.current = explosionCommand.id;
+      if (controls) {
+        controls.enabled = true;
+        controls.enableDamping = true;
+      }
+    }
+    invalidate();
+  }, [camera, explosionCommand, invalidate]);
+
+  useEffect(() => {
+    if (componentFocus.id === 0 || componentFocus.id === lastComponentFocusCommandRef.current) return;
+    lastComponentFocusCommandRef.current = componentFocus.id;
+    const controls = controlsRef.current;
+    if (!controls) return;
+
+    if (!componentFocus.componentId) {
+      applyFocusMaterials(model, null);
+      const overview = focusOverviewSnapshotRef.current;
+      if (!overview) {
+        cameraTweenRef.current = null;
+        invalidate();
+        return;
+      }
+      cameraTweenRef.current = {
+        fromPosition: camera.position.clone(),
+        toPosition: overview.position.clone(),
+        fromTarget: controls.target.clone(),
+        toTarget: overview.target.clone(),
+        elapsed: 0,
+        duration: reducedMotion ? 0 : 0.95,
+        clearFocusSnapshot: true,
+        restoreMinDistance: 8.2,
+      };
+      if (reducedMotion) {
+        camera.position.copy(overview.position);
+        controls.target.copy(overview.target);
+        controls.minDistance = 8.2;
+        controls.update();
+        cameraTweenRef.current = null;
+        focusOverviewSnapshotRef.current = null;
+      }
+      invalidate();
+      return;
+    }
+
+    const objects = model.targets[componentFocus.componentId];
+    if (!objects?.length) return;
+    model.scene.updateMatrixWorld(true);
+    const lcdFace = componentFocus.componentId === "lcd" ? screenMeshRef.current : null;
+    const focusObjects = lcdFace ? [lcdFace] : objects;
+    const bounds = setBoundsFromObjects(focusObjects, highlightedBoundsRef.current, boundsScratchRef.current);
+    if (bounds.isEmpty()) return;
+    if (!focusOverviewSnapshotRef.current) {
+      focusOverviewSnapshotRef.current = { position: camera.position.clone(), target: controls.target.clone() };
+    }
+
+    const component = RFID_COMPONENTS.find((item) => item.id === componentFocus.componentId);
+    const direction = lcdFace
+      ? lcdFace.getWorldDirection(new THREE.Vector3())
+      : component?.focusView === "rear"
+      ? new THREE.Vector3(-0.14, 0.38, -0.92)
+      : component?.focusView === "right"
+        ? new THREE.Vector3(1, 0.24, 0.32)
+        : component?.focusView === "left"
+          ? new THREE.Vector3(-1, 0.24, 0.32)
+          : component?.focusView === "top"
+            ? new THREE.Vector3(0.08, 1, 0.08)
+            : new THREE.Vector3(0.04, 0.12, 1);
+    direction.normalize();
+    const size = bounds.getSize(componentSizeRef.current);
+    const center = bounds.getCenter(componentCenterRef.current);
+    const perspective = camera as THREE.PerspectiveCamera;
+    const verticalFov = THREE.MathUtils.degToRad(perspective.fov);
+    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov * 0.5) * Math.max(0.4, perspective.aspect));
+    const fitDistance = Math.max(
+      (size.y * 0.5) / Math.tan(verticalFov * 0.5),
+      (size.x * 0.5) / Math.tan(horizontalFov * 0.5),
+      size.z * 1.25,
+      1.8,
+    ) * (lcdFace ? 1.9 : 1.58);
+    const safeDistance = THREE.MathUtils.clamp(fitDistance, 2.4, 18);
+    const visibleDirection = lcdFace
+      ? direction.normalize()
+      : selectVisibleFocusDirection(direction, center, safeDistance, objects, model.occluders, focusRaycasterRef.current);
+    const focusPosition = center.clone().addScaledVector(visibleDirection, safeDistance);
+    applyFocusMaterials(model, componentFocus.componentId);
+    cameraTweenRef.current = {
+      fromPosition: camera.position.clone(),
+      toPosition: focusPosition,
+      fromTarget: controls.target.clone(),
+      toTarget: center.clone(),
+      elapsed: 0,
+      duration: reducedMotion ? 0 : 0.95,
+    };
+    controls.minDistance = Math.min(8.2, Math.max(1.3, safeDistance * 0.52));
+    controls.enabled = true;
+    controls.enableDamping = true;
+    if (reducedMotion) {
+      camera.position.copy(focusPosition);
+      controls.target.copy(center);
+      controls.update();
+      cameraTweenRef.current = null;
+    }
+    invalidate();
+  }, [camera, componentFocus, invalidate, model, reducedMotion]);
 
   useEffect(() => {
     doorTargetRef.current = doorOpen ? -Math.PI / 2 : 0;
@@ -633,6 +1052,7 @@ function RfidWorld(props: Props) {
       worldPosition.add(new THREE.Vector3(0, 0, 0.12));
       light.position.copy(currentModel.scene.worldToLocal(worldPosition));
       currentModel.scene.add(light);
+      object.attach(light);
 
       const glowMaterial = new THREE.SpriteMaterial({
         map: glowTexture,
@@ -646,10 +1066,12 @@ function RfidWorld(props: Props) {
       });
       const glow = new THREE.Sprite(glowMaterial);
       glow.name = `${name}_Sprite`;
-      glow.position.copy(light.position);
+      light.getWorldPosition(worldPosition);
+      glow.position.copy(currentModel.scene.worldToLocal(worldPosition));
       glow.scale.set(glowDiameter, glowDiameter, 1);
       glow.renderOrder = 6;
       currentModel.scene.add(glow);
+      object.attach(glow);
       channel.light = light;
       channel.glow = glow;
       channel.glowMaterial = glowMaterial;
@@ -681,11 +1103,16 @@ function RfidWorld(props: Props) {
   }, [activeLed, invalidate, model]);
 
   useEffect(() => {
-    selectedTargetRef.current = highlightedAnnotation ? model.targets[highlightedAnnotation] : null;
+    const targets = highlightedAnnotation ? model.targets[highlightedAnnotation] : [];
+    const bounds = setBoundsFromObjects(targets, highlightedBoundsRef.current, boundsScratchRef.current);
     const helper = selectedHighlightRef.current;
-    if (helper) helper.visible = Boolean(selectedTargetRef.current);
+    highlightOpacityRef.current = bounds.isEmpty() ? 0 : 0.86;
+    if (helper) {
+      if (!bounds.isEmpty()) helper.box.copy(bounds);
+      helper.visible = !bounds.isEmpty();
+    }
     invalidate();
-  }, [highlightedAnnotation, invalidate, model.targets]);
+  }, [highlightedAnnotation, invalidate, model]);
 
   const notifyReaderNear = useCallback((near: boolean) => {
     if (readerNearRef.current === near) return;
@@ -891,13 +1318,61 @@ function RfidWorld(props: Props) {
   useEffect(() => {
     const abort = () => abortActiveDrag();
     const onVisibility = () => { if (document.hidden) abort(); };
+    const makePointerEvent = (event: PointerEvent) => {
+      const rect = gl.domElement.getBoundingClientRect();
+      pointerNdcRef.current.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      pointerRaycasterRef.current.setFromCamera(pointerNdcRef.current, camera);
+      return {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        ray: pointerRaycasterRef.current.ray,
+        stopPropagation: () => {},
+        preventDefault: () => {},
+      } as unknown as ThreeEvent<PointerEvent>;
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (dragRef.current?.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      moveCard(makePointerEvent(event));
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (dragRef.current?.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishCardDrag(makePointerEvent(event));
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (dragRef.current?.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      abort();
+    };
+    const onLostPointerCapture = (event: PointerEvent) => {
+      if (dragRef.current?.pointerId !== event.pointerId || event.buttons !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      abort();
+    };
+    const canvas = gl.domElement;
     window.addEventListener("blur", abort);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("pointercancel", onPointerCancel, true);
+    canvas.addEventListener("lostpointercapture", onLostPointerCapture, true);
     return () => {
       window.removeEventListener("blur", abort);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerCancel, true);
+      canvas.removeEventListener("lostpointercapture", onLostPointerCapture, true);
     };
-  }, [abortActiveDrag]);
+  }, [abortActiveDrag, camera, finishCardDrag, gl, moveCard]);
 
   useEffect(() => {
     abortActiveDrag();
@@ -943,25 +1418,147 @@ function RfidWorld(props: Props) {
     };
   }, [camera, canInteract, gl]);
 
+  const syncComponentProxies = useCallback((progress: number) => {
+    model.scene.updateMatrixWorld(true);
+    const selectable = progress >= 0.88;
+    for (const component of RFID_COMPONENTS) {
+      const proxy = componentProxyRefs.current[component.id];
+      const objects = model.targets[component.id];
+      if (!proxy || !objects?.length) continue;
+      const bounds = setBoundsFromObjects(objects, highlightedBoundsRef.current, boundsScratchRef.current);
+      if (bounds.isEmpty()) {
+        proxy.visible = false;
+        continue;
+      }
+      proxy.position.copy(bounds.getCenter(componentCenterRef.current));
+      proxy.scale.copy(bounds.getSize(componentSizeRef.current));
+      proxy.scale.x = Math.max(0.08, proxy.scale.x * 1.16);
+      proxy.scale.y = Math.max(0.08, proxy.scale.y * 1.16);
+      proxy.scale.z = Math.max(0.08, proxy.scale.z * 1.16);
+      proxy.visible = selectable;
+    }
+  }, [model]);
+
+  useEffect(() => {
+    syncComponentProxies(explosionProgressRef.current);
+    invalidate();
+  }, [invalidate, syncComponentProxies]);
+
   useFrame((frame, rawDelta) => {
     const currentModel = modelRef.current;
     const delta = Math.min(rawDelta, 0.05);
     const greenLedAnimating = updateLedChannel(ledChannelsRef.current.green, delta);
     const redLedAnimating = updateLedChannel(ledChannelsRef.current.red, delta);
     let active = greenLedAnimating || redLedAnimating;
+    const highlight = selectedHighlightRef.current;
+    if (highlight) {
+      const material = highlight.material as THREE.LineBasicMaterial;
+      const targetOpacity = highlightOpacityRef.current;
+      const currentOpacity = material.opacity;
+      const nextOpacity = THREE.MathUtils.damp(currentOpacity, targetOpacity, 12, delta);
+      material.opacity = Math.abs(targetOpacity - nextOpacity) < 0.01 ? targetOpacity : nextOpacity;
+      highlight.visible = targetOpacity > 0 || material.opacity > 0.015;
+      if (Math.abs(targetOpacity - material.opacity) > 0.01) active = true;
+    }
     const controls = controlsRef.current;
     if (controls) {
       const tween = cameraTweenRef.current;
       if (tween) {
-        tween.elapsed = Math.min(1, tween.elapsed + delta / 0.62);
+        tween.elapsed = Math.min(1, tween.elapsed + delta / tween.duration);
         const eased = tween.elapsed * tween.elapsed * (3 - 2 * tween.elapsed);
         frame.camera.position.lerpVectors(tween.fromPosition, tween.toPosition, eased);
         controls.target.lerpVectors(tween.fromTarget, tween.toTarget, eased);
+        if (tween.elapsed >= 1 && tween.restoreMinDistance !== undefined) controls.minDistance = tween.restoreMinDistance;
         controls.update();
-        if (tween.elapsed >= 1) cameraTweenRef.current = null;
-        else active = true;
+        if (tween.elapsed >= 1) {
+          cameraTweenRef.current = null;
+          if (tween.clearFocusSnapshot) focusOverviewSnapshotRef.current = null;
+        } else active = true;
       } else if (controls.update()) {
         active = true;
+      }
+    }
+
+    const explosionTween = explosionTweenRef.current;
+    let explosionComplete = false;
+    let shouldApplyExplosion = explosionDirtyRef.current;
+    if (explosionTween) {
+      explosionTween.elapsed = Math.min(explosionTween.duration, explosionTween.elapsed + delta);
+      const linear = explosionTween.elapsed / explosionTween.duration;
+      const eased = linear * linear * (3 - 2 * linear);
+      explosionProgressRef.current = THREE.MathUtils.lerp(explosionTween.from, explosionTween.to, eased);
+      shouldApplyExplosion = true;
+      explosionComplete = linear >= 1;
+      if (explosionComplete) {
+        explosionProgressRef.current = explosionTween.to;
+        explosionTweenRef.current = null;
+      }
+    }
+
+    if (shouldApplyExplosion) {
+      const progress = explosionProgressRef.current;
+      for (const entry of explosionPlan.entries) {
+        const amount = entry.layer === "structure"
+          ? smoothStage(progress, 0.22, 0.53)
+          : smoothStage(progress, 0.53, 0.88);
+        entry.object.position.copy(entry.origin).addScaledVector(entry.offset, amount);
+        entry.object.quaternion.copy(entry.orientation);
+        entry.object.scale.copy(entry.scale);
+      }
+      applyWireFade(explosionPlan.wireMaterials, smoothStage(progress, 0.53, 0.9));
+      currentModel.scene.updateMatrixWorld(true);
+      syncComponentProxies(progress);
+      if (highlightedAnnotation) {
+        const highlightedObjects = currentModel.targets[highlightedAnnotation];
+        const highlightedBounds = setBoundsFromObjects(highlightedObjects, highlightedBoundsRef.current, boundsScratchRef.current);
+        if (!highlightedBounds.isEmpty() && highlight) highlight.box.copy(highlightedBounds);
+      }
+
+      const cameraPath = explosionCameraPathRef.current;
+      if (cameraPath && controls) {
+        const denominator = cameraPath.toProgress - cameraPath.fromProgress;
+        const linear = denominator >= 0
+          ? THREE.MathUtils.clamp((progress - cameraPath.fromProgress) / Math.max(0.0001, denominator), 0, 1)
+          : THREE.MathUtils.clamp((cameraPath.fromProgress - progress) / Math.max(0.0001, -denominator), 0, 1);
+        const cameraAmount = linear * linear * (3 - 2 * linear);
+        frame.camera.position.lerpVectors(cameraPath.fromPosition, cameraPath.toPosition, cameraAmount);
+        controls.target.lerpVectors(cameraPath.fromTarget, cameraPath.toTarget, cameraAmount);
+        controls.update();
+        if (linear >= 1) explosionCameraPathRef.current = null;
+      }
+
+      annotationDirtyRef.current = true;
+      explosionDirtyRef.current = false;
+      if (progress <= 0.0001) {
+        explosionCameraSnapshotRef.current = null;
+        explosionCameraPathRef.current = null;
+        focusOverviewSnapshotRef.current = null;
+        if (controls) {
+          controls.enabled = true;
+          controls.enableDamping = true;
+        }
+      }
+
+      if (explosionTween) {
+        explosionNotifyElapsedRef.current += delta;
+        if (explosionNotifyElapsedRef.current >= 0.1 || explosionComplete) {
+          explosionNotifyElapsedRef.current = 0;
+          onExplosionProgress(explosionTween.id, progress);
+        }
+        if (explosionComplete) {
+          if (controls) {
+            controls.enabled = true;
+            controls.enableDamping = true;
+          }
+          onExplosionComplete(explosionTween.id, progress);
+        } else {
+          active = true;
+        }
+      } else if (directExplosionCommandRef.current !== 0) {
+        const id = directExplosionCommandRef.current;
+        directExplosionCommandRef.current = 0;
+        onExplosionProgress(id, progress);
+        onExplosionComplete(id, progress);
       }
     }
 
@@ -1026,17 +1623,18 @@ function RfidWorld(props: Props) {
       else view = direction.x >= 0 ? "right" : "left";
 
       const sides = {
-        left: RFID_COMPONENTS.filter((component) => component.view.includes(view) && component.side === "left"),
-        right: RFID_COMPONENTS.filter((component) => component.view.includes(view) && component.side === "right"),
+        left: RFID_COMPONENTS.filter((component) => (componentFocus.componentId ? component.id === componentFocus.componentId : component.view.includes(view)) && component.side === "left"),
+        right: RFID_COMPONENTS.filter((component) => (componentFocus.componentId ? component.id === componentFocus.componentId : component.view.includes(view)) && component.side === "right"),
       };
       const visibleIds = new Set<RfidComponentId>();
       for (const side of ["left", "right"] as const) {
         const entries = sides[side].flatMap((component) => {
-          const object = currentModel.targets[component.id];
+          const objects = currentModel.targets[component.id];
           const label = annotationsRef.current.labels.current[component.id];
           const line = annotationsRef.current.lines.current[component.id];
-          if (!object || !label || !line) return [];
-          boxRef.current.setFromObject(object);
+          if (!objects?.length || !label || !line) return [];
+          setBoundsFromObjects(objects, boxRef.current, boundsScratchRef.current);
+          if (boxRef.current.isEmpty()) return [];
           boxRef.current.getCenter(pointRef.current);
           projectionRef.current.copy(pointRef.current).project(frame.camera);
           if (projectionRef.current.z <= -1 || projectionRef.current.z >= 1
@@ -1050,7 +1648,7 @@ function RfidWorld(props: Props) {
           const hits = annotationHitsRef.current;
           hits.length = 0;
           raycaster.intersectObjects(currentModel.occluders, false, hits);
-          const occluded = hits.some((hit) => !isWithin(hit.object, object));
+          const occluded = hits.some((hit) => !objects.some((object) => isWithin(hit.object, object)));
           if (occluded) return [];
           visibleIds.add(component.id);
           label.style.display = "block";
@@ -1114,7 +1712,6 @@ function RfidWorld(props: Props) {
         if (label) label.style.display = "none";
         if (line) line.style.display = "none";
       }
-      if (selectedHighlightRef.current && selectedTargetRef.current) selectedHighlightRef.current.setFromObject(selectedTargetRef.current);
       if (readerHighlightRef.current?.visible && currentModel.reader) readerHighlightRef.current.update();
     } else if (!showComponents) {
       for (const component of RFID_COMPONENTS) {
@@ -1126,17 +1723,26 @@ function RfidWorld(props: Props) {
     }
 
     const sample = activeSampleRef.current;
-    sample.elapsed += delta;
-    sample.frames += 1;
-    sample.frameMs += delta * 1000;
-    if (sample.elapsed >= 1) {
-      onMetrics({
-        fps: Math.round(sample.frames / sample.elapsed),
-        frameTime: sample.frameMs / sample.frames,
-        drawCalls: gl.info.render.calls,
-        triangles: gl.info.render.triangles,
-      });
-      activeSampleRef.current = { elapsed: 0, frames: 0, frameMs: 0 };
+    const measuredDelta = Number.isFinite(rawDelta) && rawDelta >= 0 ? rawDelta : delta;
+    if (!Number.isFinite(rawDelta) || rawDelta < 0 || rawDelta > 0.25) {
+      // Demand rendering can leave long gaps at rest. Do not count the first
+      // wake-up frame as one giant frame time in the active-scene sample.
+      sample.elapsed = 0;
+      sample.frames = 0;
+      sample.frameMs = 0;
+    } else {
+      sample.elapsed += measuredDelta;
+      sample.frames += 1;
+      sample.frameMs += measuredDelta * 1000;
+      if (sample.elapsed >= 1) {
+        onMetrics({
+          fps: Math.round(sample.frames / sample.elapsed),
+          frameTime: sample.frameMs / sample.frames,
+          drawCalls: gl.info.render.calls,
+          triangles: gl.info.render.triangles,
+        });
+        activeSampleRef.current = { elapsed: 0, frames: 0, frameMs: 0 };
+      }
     }
 
     if (active || dragRef.current) invalidate();
@@ -1153,6 +1759,30 @@ function RfidWorld(props: Props) {
       <directionalLight position={[-7, 4.5, -4]} intensity={1.35} color="#70d6c7" />
       <directionalLight position={[1, 5, -8]} intensity={0.85} color="#8bb8ff" />
       <primitive object={model.scene} />
+      {RFID_COMPONENTS.map((component) => (
+        <mesh
+          key={`component-${component.id}`}
+          ref={(mesh) => { componentProxyRefs.current[component.id] = mesh ?? undefined; }}
+          name={`RFID_Focus_Hitbox_${component.registryId}`}
+          onClick={(event) => {
+            if (event.delta > 8 || explosionProgressRef.current < 0.88) return;
+            event.stopPropagation();
+            onComponentSelect(component.id);
+          }}
+          onPointerEnter={() => {
+            if (dragRef.current || explosionProgressRef.current < 0.88) return;
+            gl.domElement.style.cursor = "pointer";
+            onComponentHover(component.id);
+          }}
+          onPointerLeave={() => {
+            if (!dragRef.current) gl.domElement.style.cursor = "auto";
+            onComponentHover(null);
+          }}
+        >
+          <boxGeometry args={[1, 1, 1]} />
+          <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      ))}
       {(["authorized", "unauthorized"] as const).map((card) => {
         const bounds = model.cardBounds[card];
         const padding = card === "authorized" ? [0.08, 0.12, 0.08] : [0.12, 0.12, 0.12];
