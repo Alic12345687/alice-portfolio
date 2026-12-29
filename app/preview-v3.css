@@ -1413,6 +1413,14 @@ body.intro-active .skip-link {
   border-color: rgba(73, 245, 206, 0.62);
 }
 
+.v3-project-card-rfid .v3-project-info { cursor: default; }
+.v3-project-action-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; margin-top: 1.05rem; border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 0.85rem; }
+.v3-project-action-group .v3-project-action { display: inline-flex; width: 100%; min-width: 0; min-height: 44px; align-items: center; justify-content: center; gap: 0.5rem; margin: 0; border: 1px solid rgba(119, 165, 153, 0.32); border-radius: 8px; background: rgba(13, 29, 29, 0.76); padding: 0.6rem 0.7rem; color: #d9e9e4; font: inherit; font-size: 0.78rem; font-weight: 650; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer; transition: transform 170ms ease, border-color 170ms ease, color 170ms ease, background 170ms ease; }
+.v3-project-action-group .v3-project-action-primary { border-color: rgba(60, 223, 184, 0.48); background: rgba(37, 164, 130, 0.15); color: #85f2d5; }
+.v3-project-action-group .v3-project-action:hover { transform: translateY(-2px); border-color: rgba(93, 238, 204, 0.72); background: rgba(31, 84, 72, 0.5); color: #f1fffb; }
+.v3-project-action-group .v3-project-action:focus-visible { outline: 2px solid var(--v3-accent); outline-offset: 3px; }
+.v3-project-action-group .v3-project-action-primary svg { color: #65dec0; }
+
 .v3-project-cover {
   position: relative;
   display: flex;

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Box } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import type { PortfolioProject } from "../data/projects";
 import { projectUiCopy } from "../data/projects";
@@ -13,6 +13,7 @@ interface ProjectCardProps {
   language: "en" | "lo";
   animate: boolean;
   onOpen: (project: PortfolioProject, trigger: HTMLElement) => void;
+  onExploreRfid: (trigger: HTMLElement) => void;
 }
 
 function ProjectIllustration({ variant, label }: { variant: "attendance" | "gestures" | "restaurant"; label: string }) {
@@ -44,9 +45,10 @@ function ProjectIllustration({ variant, label }: { variant: "attendance" | "gest
   );
 }
 
-export default function ProjectCard({ project, index, language, animate, onOpen }: ProjectCardProps) {
+export default function ProjectCard({ project, index, language, animate, onOpen, onExploreRfid }: ProjectCardProps) {
   const copy = project.copy[language];
   const ui = projectUiCopy[language];
+  const isRfidProject = project.id === "rfid-door-lock";
 
   function open(trigger: HTMLElement) {
     onOpen(project, trigger);
@@ -61,13 +63,13 @@ export default function ProjectCard({ project, index, language, animate, onOpen 
 
   return (
     <motion.article
-      className="v3-project-card"
-      role="button"
-      tabIndex={0}
-      aria-haspopup="dialog"
-      aria-label={`${ui.viewProject}: ${copy.title}`}
-      onClick={(event) => open(event.currentTarget)}
-      onKeyDown={handleKeyDown}
+      className={`v3-project-card${isRfidProject ? " v3-project-card-rfid" : ""}`}
+      role={isRfidProject ? undefined : "button"}
+      tabIndex={isRfidProject ? undefined : 0}
+      aria-haspopup={isRfidProject ? undefined : "dialog"}
+      aria-label={isRfidProject ? undefined : `${ui.viewProject}: ${copy.title}`}
+      onClick={isRfidProject ? undefined : (event) => open(event.currentTarget)}
+      onKeyDown={isRfidProject ? undefined : handleKeyDown}
       initial={animate ? { opacity: 0, y: 18 } : false}
       whileInView={animate ? { opacity: 1, y: 0 } : undefined}
       viewport={{ once: true, amount: 0.12 }}
@@ -99,10 +101,21 @@ export default function ProjectCard({ project, index, language, animate, onOpen 
         <ul className="v3-project-tags" aria-label={ui.technologies}>
           {project.technologies.map((technology) => <li key={technology}>{technology}</li>)}
         </ul>
-        <span className="v3-project-action">
-          {ui.viewProject}
-          <ArrowUpRight size={18} strokeWidth={1.8} aria-hidden="true" />
-        </span>
+        {isRfidProject ? (
+          <div className="v3-project-action-group">
+            <button type="button" className="v3-project-action v3-project-action-secondary" aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); open(event.currentTarget); }}>
+              {ui.viewDetails}<ArrowUpRight size={16} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+            <button type="button" className="v3-project-action v3-project-action-primary" aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); onExploreRfid(event.currentTarget); }}>
+              <Box size={16} strokeWidth={1.9} aria-hidden="true" />{ui.explore3d}
+            </button>
+          </div>
+        ) : (
+          <span className="v3-project-action">
+            {ui.viewProject}
+            <ArrowUpRight size={18} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+        )}
       </div>
     </motion.article>
   );

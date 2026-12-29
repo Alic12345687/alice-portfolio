@@ -33,6 +33,8 @@ export const projectUiCopy: Record<ProjectLanguage, {
   titleEmphasis: string;
   description: string;
   viewProject: string;
+  viewDetails: string;
+  explore3d: string;
   illustrative: string;
   close: string;
   technologies: string;
@@ -44,6 +46,8 @@ export const projectUiCopy: Record<ProjectLanguage, {
     titleEmphasis: "useful systems.",
     description: "Academic and personal work across web development and connected devices.",
     viewProject: "View project",
+    viewDetails: "View details",
+    explore3d: "Explore in 3D",
     illustrative: "Illustrative cover",
     close: "Close project details",
     technologies: "Technologies",
@@ -55,6 +59,8 @@ export const projectUiCopy: Record<ProjectLanguage, {
     titleEmphasis: "ລະບົບທີ່ໃຊ້ງານໄດ້",
     description: "ຜົນງານດ້ານ web development ແລະ connected devices.",
     viewProject: "ເບິ່ງໂຄງການ",
+    viewDetails: "ເບິ່ງລາຍລະອຽດ",
+    explore3d: "ສຳຫຼວດແບບ 3D",
     illustrative: "ຮູບປະກອບແນວຄິດ",
     close: "ປິດລາຍລະອຽດໂຄງການ",
     technologies: "ເຕັກໂນໂລຊີ",

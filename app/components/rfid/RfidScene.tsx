@@ -33,7 +33,7 @@ type Props = {
   onReaderApproach: (near: boolean) => void;
   onDoorSettled: (open: boolean) => void;
   onReady: () => void;
-  onMetrics: (metrics: Metrics) => void;
+  onMetrics?: (metrics: Metrics) => void;
 };
 
 type CardBounds = { center: THREE.Vector3; size: THREE.Vector3 };
@@ -1735,7 +1735,7 @@ function RfidWorld(props: Props) {
       sample.frames += 1;
       sample.frameMs += measuredDelta * 1000;
       if (sample.elapsed >= 1) {
-        onMetrics({
+        onMetrics?.({
           fps: Math.round(sample.frames / sample.elapsed),
           frameTime: sample.frameMs / sample.frames,
           drawCalls: gl.info.render.calls,

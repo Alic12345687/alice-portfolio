@@ -116,6 +116,7 @@ export default function PortfolioShell({ experiences }: PortfolioShellProps) {
   const [introComplete, setIntroComplete] = useState(false);
   const [skipIntroTransition, setSkipIntroTransition] = useState(false);
   const [logoFlight, setLogoFlight] = useState<LogoFlight | null>(null);
+  const [rfidExperienceOpen, setRfidExperienceOpen] = useState(false);
 
   useLayoutEffect(() => {
     if (introComplete || window.location.hash) return;
@@ -179,11 +180,11 @@ export default function PortfolioShell({ experiences }: PortfolioShellProps) {
         inert={!introComplete}
         aria-hidden={!introComplete}
       >
-        <Hero introComplete={introComplete} logoTransitioning={logoFlight !== null} />
+        <Hero introComplete={introComplete} logoTransitioning={logoFlight !== null} pauseInteractive3d={rfidExperienceOpen} />
         <About />
         <EducationJourney experiences={experiences} />
         <Skills />
-        <Projects />
+        <Projects onRfidOpenChange={setRfidExperienceOpen} />
         <ExperienceClient experiences={experiences} includeEducation={false} />
         <Achievements />
         <Footer />

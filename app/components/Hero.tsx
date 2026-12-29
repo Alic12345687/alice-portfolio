@@ -94,7 +94,7 @@ function CredentialCardFallback() {
   );
 }
 
-export default function Hero({ introComplete, logoTransitioning = false }: { introComplete: boolean; logoTransitioning?: boolean }) {
+export default function Hero({ introComplete, logoTransitioning = false, pauseInteractive3d = false }: { introComplete: boolean; logoTransitioning?: boolean; pauseInteractive3d?: boolean }) {
   const { language } = useLanguage();
   const { shouldAnimate } = useMotionPreferences();
   const heroRef = useRef<HTMLElement | null>(null);
@@ -267,7 +267,7 @@ export default function Hero({ introComplete, logoTransitioning = false }: { int
               eventSource={heroRef}
               tuning={HERO_TUNING}
               layout="hero"
-              active={isHeroVisible}
+              active={isHeroVisible && !pauseInteractive3d}
               onReady={handleSceneReady}
               onDragState={setIsCredentialDragging}
             />

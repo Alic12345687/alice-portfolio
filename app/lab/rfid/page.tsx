@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import RfidLabClient from "./RfidLabClient";
-import "./rfid-lab.css";
 
 export const dynamic = "force-dynamic";
 

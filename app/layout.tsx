@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./preview-v3.css";
+import "./components/rfid/rfid-experience.css";
 import { LanguageProvider } from "./context/LanguageContext";
 import { MotionProvider } from "./context/MotionContext";
 
