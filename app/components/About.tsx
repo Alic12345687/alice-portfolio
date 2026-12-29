@@ -90,6 +90,7 @@ export default function About() {
                 fill
                 sizes="(max-width: 700px) 76vw, 34vw"
                 className="v3-portrait-image"
+                unoptimized
                 priority={false}
               />
             </motion.span>
@@ -101,12 +102,13 @@ export default function About() {
               aria-hidden="true"
             >
               <Image
-                src="/portfolio/alic-suit.png"
+                src="/portfolio/alic-suit.webp"
                 alt=""
                 fill
                 sizes="(max-width: 700px) 76vw, 34vw"
                 className="v3-portrait-image"
                 loading="lazy"
+                unoptimized
               />
             </motion.span>
           </motion.button>

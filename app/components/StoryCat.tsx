@@ -14,7 +14,7 @@ interface StoryCatProps {
   disabled?: boolean;
 }
 
-const REACTION_IMAGE = "/portfolio/cat-reaction.png";
+const REACTION_IMAGE = "/portfolio/cat-reaction.webp";
 const REACTION_TEXT = "ຢ່າມາຈັບ!!!";
 const TOUCH_REACTION_DURATION_MS = 1600;
 
@@ -88,6 +88,7 @@ export default function StoryCat({ src, className, priority = false, delay = 0, 
           className="story-cat-image story-cat-original"
           draggable={false}
           priority={priority}
+          unoptimized
         />
         <Image
           src={REACTION_IMAGE}
@@ -98,6 +99,7 @@ export default function StoryCat({ src, className, priority = false, delay = 0, 
           className="story-cat-image story-cat-reaction"
           draggable={false}
           priority={false}
+          unoptimized
         />
         <motion.span
           className="story-cat-bubble"

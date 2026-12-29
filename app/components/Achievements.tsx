@@ -40,6 +40,7 @@ export default function Achievements() {
               sizes="(max-width: 760px) 86vw, 540px"
               className="v3-award-image"
               loading="lazy"
+              unoptimized
             />
             <span className="v3-award-image-caption" aria-hidden="true">
               <span>ISF 2026</span>

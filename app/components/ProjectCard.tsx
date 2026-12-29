@@ -85,6 +85,7 @@ export default function ProjectCard({ project, index, language, animate, onOpen,
             className="v3-project-photo"
             style={{ objectPosition: project.cover.position ?? "center" }}
             loading="lazy"
+            unoptimized
           />
         ) : (
           <ProjectIllustration variant={project.cover.variant} label={ui.illustrative} />
