@@ -549,6 +549,51 @@ a {
   pointer-events: none;
 }
 
+.hero-lanyard-touch-path {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.hero-lanyard-touch-path path {
+  pointer-events: stroke;
+  touch-action: none;
+  cursor: grab;
+}
+
+.hero-lanyard-touch-card {
+  position: absolute;
+  z-index: 5;
+  display: block;
+  min-width: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  visibility: hidden;
+}
+
+.hero-lanyard-touch-card:active,
+.hero-lanyard-touch-path path:active {
+  cursor: grabbing;
+}
+
+.hero-lanyard-touch-card:focus-visible {
+  outline: 2px solid #31e0b7;
+  outline-offset: 3px;
+}
+
 .is-lanyard-dragging,
 .is-lanyard-dragging * {
   -webkit-user-select: none !important;
