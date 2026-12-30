@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
     },
-    sitemap: "https://www.liccy.site/sitemap.xml",
-    host: "https://www.liccy.site",
+    sitemap: "https://liccy.site/sitemap.xml",
+    host: "https://liccy.site",
   };
 }

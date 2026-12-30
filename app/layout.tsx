@@ -6,7 +6,7 @@ import { LanguageProvider } from "./context/LanguageContext";
 import { MotionProvider } from "./context/MotionContext";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://www.liccy.site"),
+  metadataBase: new URL("https://liccy.site"),
   title: "Sikunya Phommavanh (ALIC) — Developer Portfolio",
   description:
     "Portfolio of Sikunya Phommavanh (ALIC), a Computer Science student interested in backend development and web systems.",
@@ -71,8 +71,8 @@ export default function RootLayout({
                   "@type": "Person",
                   name: "Sikunya Phommavanh",
                   alternateName: "ALIC",
-                  url: "https://www.liccy.site/",
-                  image: "https://www.liccy.site/portfolio/alic-portrait.webp",
+                  url: "https://liccy.site/",
+                  image: "https://liccy.site/portfolio/alic-portrait.webp",
                   description:
                     "Computer Science student interested in backend development and web systems.",
                   knowsAbout: ["Backend development", "Web systems", "Computer Science"],
