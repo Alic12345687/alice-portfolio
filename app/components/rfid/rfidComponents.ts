@@ -1,6 +1,7 @@
 import type { MutableRefObject } from "react";
 
 export type RfidCard = "authorized" | "unauthorized";
+export type ViewerMode = "portfolio" | "lab";
 export type RfidState =
   | "IDLE"
   | "DRAGGING"
@@ -23,6 +24,7 @@ export type RfidComponentId =
   | "charger"
   | "boost"
   | "switch";
+export type RfidAnnotationId = RfidComponentId | "door";
 
 export type RfidView = "front" | "rear" | "top" | "right" | "left";
 
@@ -103,7 +105,9 @@ export type CameraPreset = "front" | "rear" | "top" | "circuit" | "reset";
 export type CameraCommand = { id: number; preset: CameraPreset };
 
 export type AnnotationBindings = {
-  labels: MutableRefObject<Partial<Record<RfidComponentId, HTMLButtonElement | null>>>;
-  lines: MutableRefObject<Partial<Record<RfidComponentId, SVGLineElement | null>>>;
+  labels: MutableRefObject<Partial<Record<RfidAnnotationId, HTMLElement | null>>>;
+  lines: MutableRefObject<Partial<Record<RfidAnnotationId, SVGLineElement | null>>>;
+  paths?: MutableRefObject<Partial<Record<RfidAnnotationId, SVGPathElement | null>>>;
+  anchors?: MutableRefObject<Partial<Record<RfidAnnotationId, SVGCircleElement | null>>>;
 };
 

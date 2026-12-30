@@ -98,6 +98,9 @@ export default function Hero({ introComplete, logoTransitioning = false, pauseIn
   const { language } = useLanguage();
   const { shouldAnimate } = useMotionPreferences();
   const heroRef = useRef<HTMLElement | null>(null);
+  const cardTouchTargetRef = useRef<HTMLButtonElement | null>(null);
+  const strapTouchTargetRef = useRef<SVGPathElement | null>(null);
+  const flipActionRef = useRef<(() => void) | null>(null);
   const [isReducedMotion, setIsReducedMotion] = useState(true);
   const [canRender3D, setCanRender3D] = useState(false);
   const [runtime3DEnabled, setRuntime3DEnabled] = useState(false);
@@ -150,12 +153,6 @@ export default function Hero({ introComplete, logoTransitioning = false, pauseIn
     if (!HERO_3D_BUILD_ENABLED) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const smallScreen = window.matchMedia("(max-width: 1200px)");
-    const device = navigator as Navigator & { deviceMemory?: number };
-    const deviceIsLowPower =
-      (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) ||
-      (device.deviceMemory !== undefined && device.deviceMemory <= 4);
-
     const hasWebGL = () => {
       try {
         const canvas = document.createElement("canvas");
@@ -171,15 +168,13 @@ export default function Hero({ introComplete, logoTransitioning = false, pauseIn
     const updateCapability = () => {
       const reduce = reducedMotion.matches;
       setIsReducedMotion(reduce);
-      setCanRender3D(!reduce && !smallScreen.matches && !deviceIsLowPower && hasWebGL());
+      setCanRender3D(!reduce && hasWebGL());
     };
 
     updateCapability();
     reducedMotion.addEventListener("change", updateCapability);
-    smallScreen.addEventListener("change", updateCapability);
     return () => {
       reducedMotion.removeEventListener("change", updateCapability);
-      smallScreen.removeEventListener("change", updateCapability);
     };
   }, []);
 
@@ -253,18 +248,49 @@ export default function Hero({ introComplete, logoTransitioning = false, pauseIn
           <div className="v3-credential-arrival">
             <CredentialCardFallback />
           </div>
+          {liveSceneReady && (
+            <>
+              <svg className="hero-lanyard-touch-path" aria-hidden="true" focusable="false">
+                <path
+                  ref={strapTouchTargetRef}
+                  data-lanyard-touch="strap"
+                  data-lanyard-strap-touch
+                  d=""
+                  fill="none"
+                  stroke="rgba(0,0,0,0.001)"
+                  strokeWidth="48"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <button
+                ref={cardTouchTargetRef}
+                type="button"
+                className="hero-lanyard-touch-card"
+                data-lanyard-touch="card"
+                data-lanyard-card-touch
+                aria-label={isLao ? "ປິ້ນບັດ ALIC ເພື່ອສະແດງອີກດ້ານໜຶ່ງ" : "Flip the ALIC credential to show its other side"}
+                onClick={(event) => {
+                  if (event.detail === 0) flipActionRef.current?.();
+                }}
+              />
+            </>
+          )}
         </div>
       </div>
       {useInteractiveCard && (
         <div
           className={`credential-3d-layer v3-hero-credential-layer${sceneReady ? " is-ready" : ""}`}
-          role={sceneReady ? "img" : undefined}
+          role="group"
           aria-label={isLao ? "ບັດ ALIC ແຂວນກັບສາຍຜ້າສີດຳ ສາມາດລາກເພື່ອຫມຸນໄດ້" : "ALIC credential hanging from a black fabric lanyard; drag the card or strap to swing and rotate it"}
-          aria-hidden={!sceneReady}
+          aria-hidden="true"
         >
           <CredentialSceneErrorBoundary onError={handleSceneFailure}>
             <LanyardElasticScene
               eventSource={heroRef}
+              cardTouchTargetRef={cardTouchTargetRef}
+              strapTouchTargetRef={strapTouchTargetRef}
+              flipActionRef={flipActionRef}
               tuning={HERO_TUNING}
               layout="hero"
               active={isHeroVisible && !pauseInteractive3d}

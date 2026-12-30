@@ -74,6 +74,9 @@ export type LanyardSceneLayout = "playground" | "hero";
 
 interface LanyardElasticSceneProps {
   eventSource: RefObject<HTMLElement | null>;
+  cardTouchTargetRef?: RefObject<HTMLElement | null>;
+  strapTouchTargetRef?: RefObject<SVGPathElement | null>;
+  flipActionRef?: MutableRefObject<(() => void) | null>;
   tuning: LanyardTuning;
   layout?: LanyardSceneLayout;
   active?: boolean;
@@ -335,10 +338,20 @@ interface DragState {
   topOffset: Vector3;
   lastClientX: number;
   lastClientY: number;
+  didMove: boolean;
   lastTime: number;
 }
 
+interface FlipState {
+  from: Quaternion;
+  to: Quaternion;
+  step: number;
+  durationSteps: number;
+}
+
 const PHYSICS_STEP = 1 / 60;
+const TAP_DRAG_THRESHOLD = 10;
+const FLIP_DURATION_STEPS = 27;
 
 function isFiniteVector(value: { x: number; y: number; z: number }) {
   return Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z);
@@ -429,6 +442,7 @@ function beginDrag(
     topOffset: new Vector3(),
     lastClientX: event.clientX,
     lastClientY: event.clientY,
+    didMove: false,
     lastTime: performance.now(),
   };
   onDragState?.(true);
@@ -803,23 +817,43 @@ function ElasticRibbon({
   );
 }
 
-function CredentialPhysics({ eventSource, tuning, layout = "playground", active = true, resetToken = 0, onReady, onMetrics, onDragState, onRelease }: LanyardElasticSceneProps) {
+function CredentialPhysics({ eventSource, cardTouchTargetRef, strapTouchTargetRef, flipActionRef, tuning, layout = "playground", active = true, resetToken = 0, onReady, onMetrics, onDragState, onRelease }: LanyardElasticSceneProps) {
   const { world, rapier } = useRapier();
-  const { camera, gl, pointer, raycaster, scene, size } = useThree();
+  const { camera, gl, pointer, raycaster, scene, size, invalidate } = useThree();
   const cameraZoom = layout === "hero" ? HERO_CAMERA_ZOOM : 55;
-  const anchorX = layout === "hero" ? HERO_ANCHOR_X : PLAYGROUND_ANCHOR_X;
+  const anchorX = layout === "hero"
+    ? size.width <= 820
+      ? 0
+      : Math.max(0, Math.min(HERO_ANCHOR_X, size.width / (2 * cameraZoom) - CARD_WIDTH / 2 - 0.12))
+    : PLAYGROUND_ANCHOR_X;
   const anchorY = layout === "hero"
     ? size.height / (2 * cameraZoom) + HERO_ANCHOR_TOP_GAP
     : PLAYGROUND_ANCHOR_Y;
   const hostHeight = eventSource.current?.getBoundingClientRect().height ?? size.height;
+  const stage = layout === "hero" && size.width <= 820
+    ? eventSource.current?.querySelector<HTMLElement>(".v3-credential-stage")
+    : null;
+  const stageBounds = stage?.getBoundingClientRect();
+  const hostBounds = stage ? eventSource.current?.getBoundingClientRect() : null;
+  const stageCenterY = stageBounds && hostBounds
+    ? stageBounds.top - hostBounds.top + stageBounds.height / 2
+    : null;
   const restLength = layout === "hero"
-    ? Math.max(
-        HERO_MIN_REST_LENGTH,
-        Math.min(
-          HERO_MAX_REST_LENGTH,
-          hostHeight / cameraZoom - HERO_ANCHOR_TOP_GAP - CARD_ATTACHMENT_Y - CARD_HEIGHT / 2 - 0.13
+    ? stageCenterY === null
+      ? Math.max(
+          HERO_MIN_REST_LENGTH,
+          Math.min(
+            HERO_MAX_REST_LENGTH,
+            hostHeight / cameraZoom - HERO_ANCHOR_TOP_GAP - CARD_ATTACHMENT_Y - CARD_HEIGHT / 2 - 0.13
+          )
         )
-      )
+      : Math.max(
+          HERO_MIN_REST_LENGTH,
+          Math.min(
+            4.2,
+            anchorY - (size.height / 2 - stageCenterY) / cameraZoom - CARD_ATTACHMENT_Y
+          )
+        )
     : tuning.ropeLength;
   const environmentSceneRef = useRef(scene);
   const anchorRef = useRef<RapierRigidBody>(null!);
@@ -832,6 +866,20 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
   const raycastHits = useRef<import("three").Intersection<import("three").Object3D>[]>([]);
   const springLoadRef = useRef(0);
   const physicsStepCountRef = useRef(0);
+  const flipRef = useRef<FlipState | null>(null);
+  const cardTouchTarget = useRef<HTMLElement | null>(null);
+  const strapTouchTarget = useRef<SVGPathElement | null>(null);
+  const touchProjectionScratch = useRef({
+    cardCorners: Array.from({ length: 4 }, () => new Vector3()),
+    strapPoints: Array.from({ length: 5 }, () => new Vector3()),
+    screenPoints: Array.from({ length: 5 }, () => ""),
+    projected: new Vector3(),
+    center: new Vector3(),
+    offset: new Vector3(),
+    span: new Vector3(),
+    sway: new Vector3(),
+    rotation: new Quaternion(),
+  });
   const artworkSource = useLoader(TextureLoader, FRONT_ART_URL) as Texture;
   const artwork = useMemo(() => {
     const texture = artworkSource.clone();
@@ -921,6 +969,96 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
     onReleaseRef.current = onRelease;
   }, [onDragState, onRelease]);
 
+  const requestCardFlip = useCallback(() => {
+    const card = cardRef.current;
+    if (!card || dragRef.current) return;
+    const rotation = card.rotation();
+    const from = new Quaternion(rotation.x, rotation.y, rotation.z, rotation.w);
+    const to = from.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI)).normalize();
+    card.setLinvel(ZERO, true);
+    card.setAngvel(ZERO, true);
+    card.setBodyType(KINEMATIC_POSITION_BODY, true);
+    card.wakeUp();
+    flipRef.current = { from, to, step: 0, durationSteps: FLIP_DURATION_STEPS };
+    invalidate();
+  }, [invalidate]);
+
+  useEffect(() => {
+    if (!flipActionRef) return;
+    flipActionRef.current = requestCardFlip;
+    return () => {
+      if (flipActionRef.current === requestCardFlip) flipActionRef.current = null;
+    };
+  }, [flipActionRef, requestCardFlip]);
+
+  useFrame(() => {
+    cardTouchTarget.current = cardTouchTargetRef?.current ?? null;
+    strapTouchTarget.current = strapTouchTargetRef?.current ?? null;
+    const cardTarget = cardTouchTarget.current;
+    const strapTarget = strapTouchTarget.current;
+    const card = cardRef.current;
+    const anchor = anchorRef.current;
+    if ((!cardTarget && !strapTarget) || !card || !anchor) return;
+    const targetParent = (cardTarget ?? strapTarget)?.parentElement;
+    if (!targetParent) return;
+    const canvasBounds = gl.domElement.getBoundingClientRect();
+    const parentBounds = targetParent.getBoundingClientRect();
+    const targetOffsetX = canvasBounds.left - parentBounds.left;
+    const targetOffsetY = canvasBounds.top - parentBounds.top;
+
+    const projection = touchProjectionScratch.current;
+    const translation = card.translation();
+    const rotation = card.rotation();
+    projection.center.set(translation.x, translation.y, translation.z);
+    projection.rotation.set(rotation.x, rotation.y, rotation.z, rotation.w);
+
+    if (cardTarget) {
+      const halfWidth = CARD_WIDTH / 2;
+      const halfHeight = CARD_HEIGHT / 2;
+      projection.cardCorners[0].set(-halfWidth, -halfHeight, 0).applyQuaternion(projection.rotation).add(projection.center).project(camera);
+      projection.cardCorners[1].set(halfWidth, -halfHeight, 0).applyQuaternion(projection.rotation).add(projection.center).project(camera);
+      projection.cardCorners[2].set(halfWidth, halfHeight, 0).applyQuaternion(projection.rotation).add(projection.center).project(camera);
+      projection.cardCorners[3].set(-halfWidth, halfHeight, 0).applyQuaternion(projection.rotation).add(projection.center).project(camera);
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (const corner of projection.cardCorners) {
+        left = Math.min(left, (corner.x * 0.5 + 0.5) * size.width);
+        right = Math.max(right, (corner.x * 0.5 + 0.5) * size.width);
+        top = Math.min(top, (-corner.y * 0.5 + 0.5) * size.height);
+        bottom = Math.max(bottom, (-corner.y * 0.5 + 0.5) * size.height);
+      }
+      const padding = 12;
+      cardTarget.style.left = `${left + targetOffsetX - padding}px`;
+      cardTarget.style.top = `${top + targetOffsetY - padding}px`;
+      cardTarget.style.width = `${Math.max(48, right - left + padding * 2)}px`;
+      cardTarget.style.height = `${Math.max(48, bottom - top + padding * 2)}px`;
+      cardTarget.style.visibility = "visible";
+    }
+
+    if (strapTarget) {
+      const anchorPosition = anchor.translation();
+      const points = projection.strapPoints;
+      points[0].set(anchorPosition.x, anchorPosition.y, anchorPosition.z);
+      projection.offset.set(0, CARD_ATTACHMENT_Y, 0).applyQuaternion(projection.rotation);
+      points[4].copy(projection.center).add(projection.offset);
+      projection.span.copy(points[4]).sub(points[0]);
+      const curveSag = Math.min(0.13, projection.span.length() * 0.025);
+      projection.sway.set(-projection.span.y, projection.span.x, 0).normalize().multiplyScalar(curveSag);
+      points[1].copy(points[0]).lerp(points[4], 0.25).addScaledVector(projection.sway, 0.55);
+      points[2].copy(points[0]).lerp(points[4], 0.5).add(projection.sway);
+      points[3].copy(points[0]).lerp(points[4], 0.75).addScaledVector(projection.sway, 0.55);
+      for (let index = 0; index < points.length; index += 1) {
+        const point = points[index];
+        projection.projected.copy(point).project(camera);
+        projection.screenPoints[index] = `${(projection.projected.x * 0.5 + 0.5) * size.width + targetOffsetX} ${(-projection.projected.y * 0.5 + 0.5) * size.height + targetOffsetY}`;
+      }
+      const path = `M ${projection.screenPoints[0]} L ${projection.screenPoints[1]} L ${projection.screenPoints[2]} L ${projection.screenPoints[3]} L ${projection.screenPoints[4]}`;
+      if (strapTarget.getAttribute("d") !== path) strapTarget.setAttribute("d", path);
+    }
+  });
+
   useEffect(() => {
     const currentScene = environmentSceneRef.current;
     const previousEnvironment = currentScene.environment;
@@ -957,6 +1095,7 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
   useEffect(() => {
     const card = cardRef.current;
     if (!card) return;
+    flipRef.current = null;
     card.setBodyType(DYNAMIC_BODY, true);
     anchorRef.current?.setTranslation({ x: anchorX, y: anchorY, z: 0 }, true);
     anchorRef.current?.wakeUp();
@@ -1016,6 +1155,26 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
       return;
     }
 
+    const flip = flipRef.current;
+    if (flip) {
+      flip.step += 1;
+      const progress = Math.min(1, flip.step / flip.durationSteps);
+      const eased = progress * progress * (3 - 2 * progress);
+      scratch.rotation.copy(flip.from).slerp(flip.to, eased).normalize();
+      if (progress >= 1) {
+        card.setRotation(scratch.rotation, true);
+        card.setBodyType(DYNAMIC_BODY, true);
+        card.setLinvel(ZERO, true);
+        card.setAngvel(ZERO, true);
+        card.wakeUp();
+        flipRef.current = null;
+      } else {
+        card.setNextKinematicRotation(scratch.rotation);
+      }
+      invalidate();
+      return;
+    }
+
     scratch.center.set(cardPosition.x, cardPosition.y, cardPosition.z);
     scratch.rotation.set(cardRotation.x, cardRotation.y, cardRotation.z, cardRotation.w);
     scratch.offset.set(0, CARD_ATTACHMENT_Y, 0).applyQuaternion(scratch.rotation);
@@ -1065,7 +1224,7 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
       { x: scratch.attachment.x, y: scratch.attachment.y, z: scratch.attachment.z },
       true
     );
-  }, [restLength, springScratch, tuning.gravity, tuning.maxExtensionPercent, tuning.springDamping, tuning.springStiffness]);
+  }, [invalidate, restLength, springScratch, tuning.gravity, tuning.maxExtensionPercent, tuning.springDamping, tuning.springStiffness]);
   useBeforePhysicsStep(applyElasticForce);
 
   useEffect(() => {
@@ -1107,7 +1266,10 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
     };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest("a, button, input, select, textarea, [contenteditable='true'], .v3-hero-copy, nav, [data-no-lanyard-drag]")) return;
+      const targetElement = target instanceof Element ? target : null;
+      const cardTouchTarget = targetElement?.closest("[data-lanyard-card-touch]");
+      const strapTouchTarget = targetElement?.closest("[data-lanyard-strap-touch]");
+      if (targetElement && !cardTouchTarget && !strapTouchTarget && targetElement.closest("a, button, input, select, textarea, [contenteditable='true'], .v3-hero-copy, nav, [data-no-lanyard-drag]")) return;
       const cardSurface = dragSurfaceRef.current;
       const strapSurface = strapMeshRef.current;
       if (!cardSurface || !strapSurface || !setRayFromPointer(event)) return;
@@ -1115,23 +1277,41 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
       hits.length = 0;
       const targets = [cardSurface, cardBodySurfaceRef.current, strapSurface].filter((mesh): mesh is Mesh => mesh !== null);
       raycaster.intersectObjects(targets, false, hits);
-      const hit = hits[0];
-      if (!hit) return;
+      let hitPoint = hits[0]?.point;
+      if (!hitPoint && (cardTouchTarget || strapTouchTarget)) {
+        const card = cardRef.current;
+        if (!card) return;
+        const position = card.translation();
+        const fallbackPlane = new Plane(new Vector3(0, 0, 1), -position.z);
+        const fallbackPoint = raycaster.ray.intersectPlane(fallbackPlane, new Vector3());
+        if (fallbackPoint) hitPoint = fallbackPoint;
+      }
+      if (!hitPoint) return;
       event.stopPropagation();
-      beginDrag(event, hit.point, cardRef, dragRef, source, (active) => onDragStateRef.current?.(active));
+      flipRef.current = null;
+      beginDrag(event, hitPoint, cardRef, dragRef, source, (active) => onDragStateRef.current?.(active));
     };
     const handlePointerMove = (event: PointerEvent) => {
-      if (dragRef.current?.pointerId !== event.pointerId || !setRayFromPointer(event)) return;
+      const drag = dragRef.current;
+      if (drag?.pointerId !== event.pointerId) return;
+      if (!drag.didMove && Math.hypot(event.clientX - drag.lastClientX, event.clientY - drag.lastClientY) < TAP_DRAG_THRESHOLD) return;
+      drag.didMove = true;
+      if (!setRayFromPointer(event)) return;
       event.stopPropagation();
       moveDrag(event, raycaster.ray, dragRef, anchorRef, restLength, maxLength);
     };
-    const handlePointerEnd = (event: PointerEvent) => releaseDrag(
-      dragRef,
-      event.pointerId,
-      event.type === "pointercancel" ? "pointercancel" : "pointerup",
-      (active) => onDragStateRef.current?.(active),
-      (reason) => onReleaseRef.current?.(reason)
-    );
+    const handlePointerEnd = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      const shouldFlip = event.type === "pointerup" && drag?.pointerId === event.pointerId && !drag.didMove;
+      releaseDrag(
+        dragRef,
+        event.pointerId,
+        event.type === "pointercancel" ? "pointercancel" : "pointerup",
+        (active) => onDragStateRef.current?.(active),
+        (reason) => onReleaseRef.current?.(reason)
+      );
+      if (shouldFlip) requestCardFlip();
+    };
     const handleLostCapture = (event: PointerEvent) => releaseDrag(
       dragRef,
       event.pointerId,
@@ -1176,7 +1356,7 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       releaseCurrent("unmount");
     };
-  }, [camera, eventSource, gl, maxLength, pointer, raycaster, restLength]);
+  }, [camera, eventSource, gl, maxLength, pointer, raycaster, requestCardFlip, restLength]);
 
   useEffect(() => {
     if (active) return;
@@ -1242,7 +1422,7 @@ function CredentialPhysics({ eventSource, tuning, layout = "playground", active 
   );
 }
 
-export default function LanyardElasticScene({ eventSource, tuning, layout = "playground", active = true, resetToken, onReady, onMetrics, onDragState, onRelease }: LanyardElasticSceneProps) {
+export default function LanyardElasticScene({ eventSource, cardTouchTargetRef, strapTouchTargetRef, flipActionRef, tuning, layout = "playground", active = true, resetToken, onReady, onMetrics, onDragState, onRelease }: LanyardElasticSceneProps) {
   const readyRef = useRef(false);
   const handleReady = useCallback(() => {
     if (readyRef.current) return;
@@ -1275,7 +1455,7 @@ export default function LanyardElasticScene({ eventSource, tuning, layout = "pla
             debug={tuning.debug}
             paused={!active}
           >
-            <CredentialPhysics eventSource={eventSource} tuning={tuning} layout={layout} active={active} resetToken={resetToken} onReady={handleReady} onMetrics={onMetrics} onDragState={onDragState} onRelease={onRelease} />
+            <CredentialPhysics eventSource={eventSource} cardTouchTargetRef={cardTouchTargetRef} strapTouchTargetRef={strapTouchTargetRef} flipActionRef={flipActionRef} tuning={tuning} layout={layout} active={active} resetToken={resetToken} onReady={handleReady} onMetrics={onMetrics} onDragState={onDragState} onRelease={onRelease} />
           </Physics>
         </Suspense>
       </Canvas>

@@ -1,28 +1,33 @@
 "use client";
 
 import { Canvas, useFrame, useLoader, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RFID_COMPONENTS, type AnnotationBindings, type CameraCommand, type CameraPreset, type RfidCard, type RfidComponentId, type RfidView } from "./rfidComponents";
-import { RFID_COMPONENT_REGISTRY } from "./rfidComponentRegistry";
+import { RFID_COMPONENTS, type AnnotationBindings, type CameraCommand, type CameraPreset, type RfidAnnotationId, type RfidCard, type RfidComponentId, type RfidView, type ViewerMode } from "./rfidComponents";
+import type { RfidComponentMetadata } from "./rfidComponentRegistry";
+import { RFID_PORTFOLIO_ANNOTATIONS } from "./rfidPortfolioAnnotations";
 
 type Metrics = { fps: number; frameTime: number; drawCalls: number; triangles: number };
 type ExplosionCommand = { id: number; progress: number; animate: boolean };
 type Props = {
+  mode: ViewerMode;
   cameraCommand: CameraCommand;
   componentFocus: { id: number; componentId: RfidComponentId | null };
   doorOpen: boolean;
   lcdLines: [string, string];
   activeLed: "off" | "green" | "red";
   showComponents: boolean;
-  highlightedAnnotation: RfidComponentId | null;
+  highlightedAnnotation: RfidAnnotationId | null;
   annotations: AnnotationBindings;
   resetKey: number;
   reducedMotion: boolean;
   canInteract: boolean;
   explosionCommand: ExplosionCommand;
+  scanCommand?: { id: number; card: RfidCard };
+  webglFallbackText?: string;
+  onWebglFallback?: () => void;
   onExplosionProgress: (id: number, progress: number) => void;
   onExplosionComplete: (id: number, progress: number) => void;
   onCardScan: (card: RfidCard) => void;
@@ -31,6 +36,7 @@ type Props = {
   onComponentSelect: (id: RfidComponentId) => void;
   onComponentHover: (id: RfidComponentId | null) => void;
   onReaderApproach: (near: boolean) => void;
+  onCanvasMissed?: () => void;
   onDoorSettled: (open: boolean) => void;
   onReady: () => void;
   onMetrics?: (metrics: Metrics) => void;
@@ -56,6 +62,7 @@ type SceneModel = {
   ownedMaterials: THREE.Material[];
   greenEmitter: THREE.Object3D | null;
   redEmitter: THREE.Object3D | null;
+  registryApplied: boolean;
 };
 type DragSession = {
   card: RfidCard;
@@ -67,6 +74,9 @@ type DragSession = {
   targetQuaternion: THREE.Quaternion;
   baseQuaternion: THREE.Quaternion;
   pointerType: string;
+  startClientX: number;
+  startClientY: number;
+  didMove: boolean;
 };
 type CardAnimation = {
   start: number;
@@ -76,6 +86,7 @@ type CardAnimation = {
   to: THREE.Vector3;
   fromQuaternion: THREE.Quaternion;
   toQuaternion: THREE.Quaternion;
+  phase?: "scan" | "return";
 };
 type LedChannel = {
   color: number;
@@ -119,6 +130,11 @@ function isWithin(object: THREE.Object3D, ancestor: THREE.Object3D | null) {
     current = current.parent;
   }
   return false;
+}
+
+function setOverlayDataFlag(target: HTMLElement | SVGElement | null | undefined, key: "visible" | "highlighted" | "entering" | "entered", value: string) {
+  if (!target || target.dataset[key] === value) return;
+  target.dataset[key] = value;
 }
 
 function setBoundsFromObjects(objects: readonly THREE.Object3D[], output: THREE.Box3, scratch: THREE.Box3) {
@@ -384,10 +400,47 @@ function cloneModel(source: THREE.Group): SceneModel {
   }
 
   const targets = {} as Record<RfidComponentId, THREE.Object3D[]>;
+  for (const component of RFID_COMPONENTS) targets[component.id] = [];
+  const focusMaterials: FocusMaterialEntry[] = [];
+  const ignored = [cardNodes.authorized, cardNodes.unauthorized].filter((item): item is THREE.Object3D => item !== null);
+  const occluders: THREE.Object3D[] = [];
+  const wallColliders: THREE.Mesh[] = [];
+  const shell = scene.getObjectByName("Shell") ?? null;
+  scene.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    if (ignored.some((card) => isWithin(object, card))) return;
+    occluders.push(object);
+    if (isWithin(object, shell)) wallColliders.push(object);
+  });
+
+  return {
+    scene,
+    targets,
+    focusMaterials,
+    doorPivot: scene.getObjectByName("DoorPivot") ?? null,
+    cards: cardNodes,
+    cardOrigins,
+    cardOrientations,
+    cardCenterOffsets,
+    cardFaceNormals,
+    cardDimensions,
+    cardBounds,
+    reader: scene.getObjectByName("RFIDReader") ?? null,
+    wallColliders,
+    occluders,
+    ownedMaterials,
+    greenEmitter: isolateEmitter("Detail073"),
+    redEmitter: isolateEmitter("Detail074"),
+    registryApplied: false,
+  };
+}
+
+function applyComponentRegistry(model: SceneModel, registry: readonly RfidComponentMetadata[]) {
+  if (model.registryApplied) return;
   for (const component of RFID_COMPONENTS) {
-    const metadata = RFID_COMPONENT_REGISTRY.find((entry) => entry.id === component.registryId);
-    targets[component.id] = metadata?.runtimeTransformTargets
-      .map((name) => scene.getObjectByName(name))
+    const metadata = registry.find((entry) => entry.id === component.registryId);
+    model.targets[component.id] = metadata?.runtimeTransformTargets
+      .map((name) => model.scene.getObjectByName(name))
       .filter((object): object is THREE.Object3D => object !== undefined) ?? [];
   }
   const focusMeshes = new Map<THREE.Mesh, FocusMaterialEntry>();
@@ -398,13 +451,13 @@ function cloneModel(source: THREE.Group): SceneModel {
     if (!muted) {
       muted = sourceMaterial.clone();
       mutedMaterialsBySource.set(sourceMaterial, muted);
-      ownedMaterials.push(muted);
+      model.ownedMaterials.push(muted);
     }
     return muted;
   };
   for (const component of RFID_COMPONENTS) {
     if (component.id === "lcd" || component.id === "green-led" || component.id === "red-led") continue;
-    for (const target of targets[component.id]) {
+    for (const target of model.targets[component.id]) {
       target.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         const existing = focusMeshes.get(object);
@@ -429,36 +482,8 @@ function cloneModel(source: THREE.Group): SceneModel {
       });
     }
   }
-  const ignored = [cardNodes.authorized, cardNodes.unauthorized].filter((item): item is THREE.Object3D => item !== null);
-  const occluders: THREE.Object3D[] = [];
-  const wallColliders: THREE.Mesh[] = [];
-  const shell = scene.getObjectByName("Shell") ?? null;
-  scene.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    if (ignored.some((card) => isWithin(object, card))) return;
-    occluders.push(object);
-    if (isWithin(object, shell)) wallColliders.push(object);
-  });
-
-  return {
-    scene,
-    targets,
-    focusMaterials: [...focusMeshes.values()],
-    doorPivot: scene.getObjectByName("DoorPivot") ?? null,
-    cards: cardNodes,
-    cardOrigins,
-    cardOrientations,
-    cardCenterOffsets,
-    cardFaceNormals,
-    cardDimensions,
-    cardBounds,
-    reader: scene.getObjectByName("RFIDReader") ?? null,
-    wallColliders,
-    occluders,
-    ownedMaterials,
-    greenEmitter: isolateEmitter("Detail073"),
-    redEmitter: isolateEmitter("Detail074"),
-  };
+  model.focusMaterials.push(...focusMeshes.values());
+  model.registryApplied = true;
 }
 
 const STATIC_EXPLOSION_COMPONENTS = new Set([
@@ -475,11 +500,11 @@ function smoothStage(progress: number, start: number, end: number) {
   return value * value * (3 - 2 * value);
 }
 
-function createExplosionPlan(model: SceneModel): ExplosionPlan {
+function createExplosionPlan(model: SceneModel, registry: readonly RfidComponentMetadata[]): ExplosionPlan {
   const entries: ExplosionEntry[] = [];
   const roots: THREE.Object3D[] = [];
 
-  for (const component of RFID_COMPONENT_REGISTRY) {
+  for (const component of registry) {
     if (STATIC_EXPLOSION_COMPONENTS.has(component.id)) continue;
     const proposal = new THREE.Vector3(...component.proposedExplodedOffset);
     if (proposal.lengthSq() < 1e-6) continue;
@@ -513,7 +538,7 @@ function createExplosionPlan(model: SceneModel): ExplosionPlan {
   }
 
   const wireMaterials: OpacitySnapshot[] = [];
-  const wireComponent = RFID_COMPONENT_REGISTRY.find((component) => component.id === "jumper-wires");
+  const wireComponent = registry.find((component) => component.id === "jumper-wires");
   const seenWireMeshes = new Set<THREE.Mesh>();
   for (const runtimeName of wireComponent?.runtimeMeshNames ?? []) {
     const object = model.scene.getObjectByName(runtimeName);
@@ -545,6 +570,63 @@ function applyWireFade(materials: OpacitySnapshot[], fade: number) {
   }
 }
 
+function fitPortfolioCamera(camera: THREE.Camera, scene: THREE.Group, width: number, height: number, target: THREE.Vector3) {
+  if (!(camera instanceof THREE.PerspectiveCamera) || width <= 0 || height <= 0) return null;
+  scene.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(scene);
+  if (bounds.isEmpty()) return null;
+  const center = bounds.getCenter(new THREE.Vector3());
+  const direction = camera.position.clone().sub(target);
+  if (direction.lengthSq() < 1e-5) direction.set(4.25, 5.28, 11.35);
+  direction.normalize();
+  camera.aspect = width / height;
+  camera.fov = 38;
+  camera.position.copy(center).addScaledVector(direction, 1);
+  camera.lookAt(center);
+  camera.updateMatrixWorld(true);
+
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+  let halfWidth = 0;
+  let halfHeight = 0;
+  let halfDepth = 0;
+  const corner = new THREE.Vector3();
+  const relative = new THREE.Vector3();
+  for (let index = 0; index < 8; index++) {
+    corner.set(
+      index & 1 ? bounds.max.x : bounds.min.x,
+      index & 2 ? bounds.max.y : bounds.min.y,
+      index & 4 ? bounds.max.z : bounds.min.z,
+    );
+    relative.copy(corner).sub(center);
+    halfWidth = Math.max(halfWidth, Math.abs(relative.dot(right)));
+    halfHeight = Math.max(halfHeight, Math.abs(relative.dot(up)));
+    halfDepth = Math.max(halfDepth, Math.abs(relative.dot(direction)));
+  }
+
+  const verticalFov = THREE.MathUtils.degToRad(camera.fov);
+  const horizontalFov = 2 * Math.atan(Math.tan(verticalFov * 0.5) * camera.aspect);
+  const narrowMobile = width <= 600;
+  const widthFill = narrowMobile ? 0.84 : width < 900 ? 0.82 : 0.91;
+  const heightFill = narrowMobile || height <= 520 ? 0.76 : width < 900 ? 0.86 : 0.89;
+  const distanceForWidth = halfDepth + halfWidth / Math.max(0.01, Math.tan(horizontalFov * 0.5) * widthFill);
+  const distanceForHeight = halfDepth + halfHeight / Math.max(0.01, Math.tan(verticalFov * 0.5) * heightFill);
+  const fittedDistance = Math.max(distanceForWidth, distanceForHeight, halfDepth + 0.75, 1.5) * 1.02;
+  const distance = narrowMobile
+    ? fittedDistance * 0.72
+    : width >= 1200
+      ? fittedDistance * 0.82
+      : width >= 900
+        ? fittedDistance * 1.06
+      : fittedDistance;
+
+  camera.position.copy(center).addScaledVector(direction, distance);
+  camera.lookAt(center);
+  camera.updateProjectionMatrix();
+  target.copy(center);
+  return distance;
+}
+
 function RfidWorld(props: Props) {
   const {
     activeLed,
@@ -555,6 +637,7 @@ function RfidWorld(props: Props) {
     doorOpen,
     highlightedAnnotation,
     lcdLines,
+    mode,
     onCardDrag,
     onCardScan,
     onCardSelect,
@@ -567,14 +650,38 @@ function RfidWorld(props: Props) {
     onReaderApproach,
     onReady,
     resetKey,
+    scanCommand,
     showComponents,
     explosionCommand,
     reducedMotion,
   } = props;
   const gltf = useLoader(GLTFLoader, "/models/rfid/RFID-v2.glb");
-  const { camera, clock, gl, invalidate, scene } = useThree();
+  const { camera, clock, gl, invalidate, scene, size } = useThree();
   const model = useMemo(() => cloneModel(gltf.scene), [gltf]);
-  const explosionPlan = useMemo(() => createExplosionPlan(model), [model]);
+  const portfolioTargets = useMemo(() => {
+    const targets: Partial<Record<RfidAnnotationId, THREE.Object3D[]>> = {};
+    for (const annotation of RFID_PORTFOLIO_ANNOTATIONS) {
+      targets[annotation.id] = annotation.nodeNames
+        .map((name) => model.scene.getObjectByName(name))
+        .filter((object): object is THREE.Object3D => object !== undefined);
+    }
+    return targets;
+  }, [model]);
+  const [componentRegistry, setComponentRegistry] = useState<readonly RfidComponentMetadata[] | null>(null);
+  useEffect(() => {
+    if (mode !== "lab") return;
+    let active = true;
+    void import("./rfidComponentRegistry").then(({ RFID_COMPONENT_REGISTRY }) => {
+      if (active) setComponentRegistry(RFID_COMPONENT_REGISTRY);
+    }).catch(() => {
+      if (active) setComponentRegistry([]);
+    });
+    return () => { active = false; };
+  }, [mode]);
+  useEffect(() => {
+    if (mode === "lab" && componentRegistry?.length) applyComponentRegistry(model, componentRegistry);
+  }, [componentRegistry, mode, model]);
+  const explosionPlan = useMemo(() => createExplosionPlan(model, mode === "lab" ? componentRegistry ?? [] : []), [componentRegistry, mode, model]);
   const modelRef = useRef(model);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraTweenRef = useRef<CameraTween | null>(null);
@@ -592,6 +699,8 @@ function RfidWorld(props: Props) {
   const doorTargetRef = useRef(0);
   const doorSettledRef = useRef<boolean | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const scanAnimationActiveRef = useRef(false);
+  const lastScanCommandRef = useRef(0);
   const proxyRefs = useRef<Partial<Record<RfidCard, THREE.Mesh>>>({});
   const componentProxyRefs = useRef<Partial<Record<RfidComponentId, THREE.Mesh>>>({});
   const cardAnimationsRef = useRef<Partial<Record<RfidCard, CardAnimation>>>({});
@@ -656,7 +765,8 @@ function RfidWorld(props: Props) {
   const boxRef = useRef(new THREE.Box3());
   const cameraDirectionRef = useRef(new THREE.Vector3());
   const annotationElapsedRef = useRef(0);
-  const annotationDirtyRef = useRef(false);
+  const annotationDirtyRef = useRef(true);
+  const annotationSideRef = useRef<Partial<Record<RfidAnnotationId, "left" | "right">>>({});
   const activeSampleRef = useRef({ elapsed: 0, frames: 0, frameMs: 0 });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const annotationsRef = useRef(annotations);
@@ -740,14 +850,17 @@ function RfidWorld(props: Props) {
       readerHighlightRef.current = outline;
     }
 
-    const selectedOutline = new THREE.Box3Helper(new THREE.Box3(), 0x6cf0d0);
-    selectedOutline.visible = false;
-    const outlineMaterial = selectedOutline.material as THREE.LineBasicMaterial;
-    outlineMaterial.transparent = true;
-    outlineMaterial.opacity = 0;
-    outlineMaterial.depthWrite = false;
-    outlineMaterial.toneMapped = false;
-    scene.add(selectedOutline);
+    let selectedOutline: THREE.Box3Helper | null = null;
+    if (mode === "lab" || mode === "portfolio") {
+      selectedOutline = new THREE.Box3Helper(new THREE.Box3(), 0x6cf0d0);
+      selectedOutline.visible = false;
+      const outlineMaterial = selectedOutline.material as THREE.LineBasicMaterial;
+      outlineMaterial.transparent = true;
+      outlineMaterial.opacity = 0;
+      outlineMaterial.depthWrite = false;
+      outlineMaterial.toneMapped = false;
+      scene.add(selectedOutline);
+    }
     selectedHighlightRef.current = selectedOutline;
     onReady();
     invalidate();
@@ -779,12 +892,12 @@ function RfidWorld(props: Props) {
       selectedHighlightRef.current = null;
       screenMeshRef.current = null;
     };
-  }, [invalidate, model, onReady, scene, screenTexture]);
+  }, [invalidate, mode, model, onReady, scene, screenTexture]);
 
   useEffect(() => {
     canvasRef.current = gl.domElement;
     const controls = new OrbitControls(camera, gl.domElement);
-    controls.enableDamping = true;
+    controls.enableDamping = !reducedMotion;
     controls.dampingFactor = 0.075;
     controls.enablePan = false;
     controls.minDistance = 8.2;
@@ -804,7 +917,10 @@ function RfidWorld(props: Props) {
       }
       invalidate();
     };
-    const onControlsChange = () => invalidate();
+    const onControlsChange = () => {
+      annotationDirtyRef.current = true;
+      invalidate();
+    };
     controls.addEventListener("start", onControlStart);
     controls.addEventListener("change", onControlsChange);
     controls.update();
@@ -817,7 +933,21 @@ function RfidWorld(props: Props) {
       controlsRef.current = null;
       canvasRef.current = null;
     };
-  }, [camera, gl, invalidate]);
+  }, [camera, gl, invalidate, reducedMotion]);
+
+  useEffect(() => {
+    if (mode !== "portfolio") return;
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const distance = fitPortfolioCamera(camera, model.scene, size.width, size.height, controls.target);
+    if (distance !== null) {
+      controls.minDistance = Math.min(8.2, Math.max(2.6, distance * 0.56));
+      controls.maxDistance = Math.max(24, distance * 2.15);
+      controls.update();
+    }
+    annotationDirtyRef.current = true;
+    invalidate();
+  }, [camera, invalidate, mode, model, size.height, size.width]);
 
   useEffect(() => {
     if (cameraCommand.id === 0 || cameraCommand.id === lastCommandRef.current) return;
@@ -825,6 +955,27 @@ function RfidWorld(props: Props) {
     const controls = controlsRef.current;
     if (!controls) return;
     const preset = CAMERA_PRESETS[cameraCommand.preset];
+    if (mode === "portfolio" && cameraCommand.preset === "reset") {
+      camera.position.set(...preset.position);
+      controls.target.set(...preset.target);
+      const distance = fitPortfolioCamera(camera, model.scene, size.width, size.height, controls.target);
+      if (distance !== null) {
+        controls.minDistance = Math.min(8.2, Math.max(2.6, distance * 0.56));
+        controls.maxDistance = Math.max(24, distance * 2.15);
+      }
+      controls.update();
+      annotationDirtyRef.current = true;
+      invalidate();
+      return;
+    }
+    if (reducedMotion) {
+      cameraTweenRef.current = null;
+      camera.position.set(...preset.position);
+      controls.target.set(...preset.target);
+      controls.update();
+      invalidate();
+      return;
+    }
     cameraTweenRef.current = {
       fromPosition: camera.position.clone(),
       toPosition: new THREE.Vector3(...preset.position),
@@ -834,7 +985,7 @@ function RfidWorld(props: Props) {
       duration: 0.62,
     };
     invalidate();
-  }, [camera, cameraCommand, invalidate]);
+  }, [camera, cameraCommand, invalidate, mode, model, reducedMotion, size.height, size.width]);
 
   useEffect(() => {
     if (explosionCommand.id === 0 || explosionCommand.id === lastExplosionCommandRef.current) return;
@@ -1103,7 +1254,11 @@ function RfidWorld(props: Props) {
   }, [activeLed, invalidate, model]);
 
   useEffect(() => {
-    const targets = highlightedAnnotation ? model.targets[highlightedAnnotation] : [];
+    const targets = highlightedAnnotation
+      ? mode === "portfolio"
+        ? portfolioTargets[highlightedAnnotation] ?? []
+        : model.targets[highlightedAnnotation as RfidComponentId]
+      : [];
     const bounds = setBoundsFromObjects(targets, highlightedBoundsRef.current, boundsScratchRef.current);
     const helper = selectedHighlightRef.current;
     highlightOpacityRef.current = bounds.isEmpty() ? 0 : 0.86;
@@ -1111,8 +1266,9 @@ function RfidWorld(props: Props) {
       if (!bounds.isEmpty()) helper.box.copy(bounds);
       helper.visible = !bounds.isEmpty();
     }
+    annotationDirtyRef.current = true;
     invalidate();
-  }, [highlightedAnnotation, invalidate, model]);
+  }, [highlightedAnnotation, invalidate, mode, model, portfolioTargets]);
 
   const notifyReaderNear = useCallback((near: boolean) => {
     if (readerNearRef.current === near) return;
@@ -1133,7 +1289,8 @@ function RfidWorld(props: Props) {
 
   const beginCardDrag = useCallback((event: ThreeEvent<PointerEvent>, card: RfidCard) => {
     event.stopPropagation();
-    if (!canInteract) return;
+    if (!canInteract || dragRef.current) return;
+    if (event.pointerType === "touch" && event.nativeEvent.isPrimary === false) return;
     const node = model.cards[card];
     if (!node) return;
     cardAnimationsRef.current[card] = undefined;
@@ -1156,6 +1313,9 @@ function RfidWorld(props: Props) {
       targetQuaternion: baseQuaternion.clone(),
       baseQuaternion,
       pointerType: event.pointerType,
+      startClientX: event.nativeEvent.clientX,
+      startClientY: event.nativeEvent.clientY,
+      didMove: false,
     };
     if (controlsRef.current) controlsRef.current.enabled = false;
     if (canvasRef.current) canvasRef.current.style.touchAction = "none";
@@ -1184,6 +1344,9 @@ function RfidWorld(props: Props) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     event.stopPropagation();
+    const pointerDeltaX = event.nativeEvent.clientX - drag.startClientX;
+    const pointerDeltaY = event.nativeEvent.clientY - drag.startClientY;
+    if (pointerDeltaX * pointerDeltaX + pointerDeltaY * pointerDeltaY > 64) drag.didMove = true;
     const node = model.cards[drag.card];
     if (!node || !event.ray.intersectPlane(drag.plane, pointRef.current)) return;
     const parent = node.parent ?? model.scene;
@@ -1281,39 +1444,92 @@ function RfidWorld(props: Props) {
     invalidate();
   }, [clock, invalidate, model]);
 
+  const animateCardToReader = useCallback((card: RfidCard) => {
+    if (!canInteract || dragRef.current || scanAnimationActiveRef.current) return;
+    const node = model.cards[card];
+    if (!node || !model.reader) return;
+    onCardSelect(card);
+    if (reducedMotion) {
+      node.position.copy(model.cardOrigins[card]);
+      node.quaternion.copy(model.cardOrientations[card]);
+      syncProxyToCard(card);
+      notifyReaderNear(false);
+      onCardScan(card);
+      invalidate();
+      return;
+    }
+
+    const parent = node.parent ?? model.scene;
+    const parentQuaternionInverse = parent.getWorldQuaternion(parentWorldQuaternionRef.current).invert();
+    const normalInParent = dragNormalParentRef.current.copy(readerNormalRef.current).applyQuaternion(parentQuaternionInverse).normalize();
+    const readerCenter = readerCenterParentRef.current.copy(readerCenterRef.current);
+    parent.worldToLocal(readerCenter);
+    const faceNormal = dragFaceNormalRef.current.copy(model.cardFaceNormals[card]).applyQuaternion(node.quaternion).normalize();
+    const targetQuaternion = dragAlignmentRef.current.setFromUnitVectors(faceNormal, normalInParent).multiply(node.quaternion);
+    const dimensions = model.cardDimensions[card];
+    readerCenter.addScaledVector(normalInParent, readerHalfExtentRef.current + dimensions.thickness * 0.5 + 0.018);
+    const cardCenterOffset = localPointRef.current.copy(model.cardCenterOffsets[card]).multiply(node.scale).applyQuaternion(targetQuaternion);
+    const targetPosition = readerCenter.sub(cardCenterOffset).clone();
+
+    scanAnimationActiveRef.current = true;
+    cardAnimationsRef.current[card] = {
+      start: clock.elapsedTime,
+      delay: 0,
+      duration: 0.48,
+      from: node.position.clone(),
+      to: targetPosition,
+      fromQuaternion: node.quaternion.clone(),
+      toQuaternion: targetQuaternion.clone(),
+      phase: "scan",
+    };
+    notifyReaderNear(true);
+    invalidate();
+  }, [canInteract, clock, invalidate, model, notifyReaderNear, onCardScan, onCardSelect, reducedMotion, syncProxyToCard]);
+
+  useEffect(() => {
+    if (!scanCommand || scanCommand.id === 0 || scanCommand.id === lastScanCommandRef.current) return;
+    lastScanCommandRef.current = scanCommand.id;
+    animateCardToReader(scanCommand.card);
+  }, [animateCardToReader, scanCommand]);
+
   const finishCardDrag = useCallback((event: ThreeEvent<PointerEvent>, cancelled = false) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     event.stopPropagation();
-    const shouldScan = !cancelled && isVisibleReaderHit(event.ray);
+    const finalX = event.nativeEvent.clientX - drag.startClientX;
+    const finalY = event.nativeEvent.clientY - drag.startClientY;
+    const wasTap = !cancelled && !drag.didMove && finalX * finalX + finalY * finalY <= 64;
+    const shouldScan = !cancelled && !wasTap && isVisibleReaderHit(event.ray);
     const capture = drag.target as CaptureTarget;
     dragRef.current = null;
     try { capture.releasePointerCapture?.(drag.pointerId); } catch { /* Capture may have ended already. */ }
-    if (canvasRef.current) canvasRef.current.style.touchAction = "pan-y pinch-zoom";
+    if (canvasRef.current) canvasRef.current.style.touchAction = mode === "portfolio" ? "none" : "pan-y pinch-zoom";
     if (controlsRef.current) controlsRef.current.enabled = true;
     notifyReaderNear(false);
     onCardDrag(false);
     if (shouldScan) {
       onCardScan(drag.card);
       animateCardHome(drag.card, 0.72);
+    } else if (wasTap) {
+      animateCardToReader(drag.card);
     } else {
       animateCardHome(drag.card, 0);
     }
     invalidate();
-  }, [animateCardHome, invalidate, isVisibleReaderHit, notifyReaderNear, onCardDrag, onCardScan]);
+  }, [animateCardHome, animateCardToReader, invalidate, isVisibleReaderHit, mode, notifyReaderNear, onCardDrag, onCardScan]);
 
   const abortActiveDrag = useCallback(() => {
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
     try { (drag.target as CaptureTarget).releasePointerCapture?.(drag.pointerId); } catch { /* The pointer may already be released. */ }
-    if (canvasRef.current) canvasRef.current.style.touchAction = "pan-y pinch-zoom";
+    if (canvasRef.current) canvasRef.current.style.touchAction = mode === "portfolio" ? "none" : "pan-y pinch-zoom";
     if (controlsRef.current) controlsRef.current.enabled = true;
     notifyReaderNear(false);
     onCardDrag(false);
     animateCardHome(drag.card, 0);
     invalidate();
-  }, [animateCardHome, invalidate, notifyReaderNear, onCardDrag]);
+  }, [animateCardHome, invalidate, mode, notifyReaderNear, onCardDrag]);
 
   useEffect(() => {
     const abort = () => abortActiveDrag();
@@ -1328,6 +1544,7 @@ function RfidWorld(props: Props) {
       return {
         pointerId: event.pointerId,
         pointerType: event.pointerType,
+        nativeEvent: event,
         ray: pointerRaycasterRef.current.ray,
         stopPropagation: () => {},
         preventDefault: () => {},
@@ -1352,8 +1569,14 @@ function RfidWorld(props: Props) {
       abort();
     };
     const onLostPointerCapture = (event: PointerEvent) => {
-      if (dragRef.current?.pointerId !== event.pointerId || event.buttons !== 0) return;
+      if (dragRef.current?.pointerId !== event.pointerId) return;
       event.preventDefault();
+      event.stopPropagation();
+      abort();
+    };
+    const onWindowPointerCancel = (event: PointerEvent) => {
+      if (dragRef.current?.pointerId !== event.pointerId) return;
+      if (event.cancelable) event.preventDefault();
       event.stopPropagation();
       abort();
     };
@@ -1362,6 +1585,7 @@ function RfidWorld(props: Props) {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pointermove", onPointerMove, true);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel, true);
     canvas.addEventListener("pointercancel", onPointerCancel, true);
     canvas.addEventListener("lostpointercapture", onLostPointerCapture, true);
     return () => {
@@ -1369,6 +1593,7 @@ function RfidWorld(props: Props) {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pointermove", onPointerMove, true);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel, true);
       canvas.removeEventListener("pointercancel", onPointerCancel, true);
       canvas.removeEventListener("lostpointercapture", onLostPointerCapture, true);
     };
@@ -1377,6 +1602,7 @@ function RfidWorld(props: Props) {
   useEffect(() => {
     abortActiveDrag();
     const currentModel = modelRef.current;
+    scanAnimationActiveRef.current = false;
     for (const card of ["authorized", "unauthorized"] as const) {
       const node = currentModel.cards[card];
       if (node) {
@@ -1391,6 +1617,7 @@ function RfidWorld(props: Props) {
   }, [abortActiveDrag, invalidate, model, notifyReaderNear, resetKey, syncProxyToCard]);
 
   useEffect(() => {
+    if (mode === "portfolio") return;
     const canvas = gl.domElement;
     const stopTouchScrollOnCard = (event: TouchEvent) => {
       if (!canInteract || event.touches.length !== 1) return;
@@ -1416,9 +1643,10 @@ function RfidWorld(props: Props) {
       canvas.removeEventListener("touchstart", stopTouchScrollOnCard);
       canvas.removeEventListener("touchmove", stopTouchScrollDuringDrag);
     };
-  }, [camera, canInteract, gl]);
+  }, [camera, canInteract, gl, mode]);
 
   const syncComponentProxies = useCallback((progress: number) => {
+    if (mode !== "lab") return;
     model.scene.updateMatrixWorld(true);
     const selectable = progress >= 0.88;
     for (const component of RFID_COMPONENTS) {
@@ -1437,16 +1665,40 @@ function RfidWorld(props: Props) {
       proxy.scale.z = Math.max(0.08, proxy.scale.z * 1.16);
       proxy.visible = selectable;
     }
-  }, [model]);
+  }, [mode, model]);
 
   useEffect(() => {
+    if (mode !== "lab") return;
     syncComponentProxies(explosionProgressRef.current);
     invalidate();
-  }, [invalidate, syncComponentProxies]);
+  }, [invalidate, mode, syncComponentProxies]);
 
   useFrame((frame, rawDelta) => {
     const currentModel = modelRef.current;
     const delta = Math.min(rawDelta, 0.05);
+    if (frame.camera instanceof THREE.PerspectiveCamera && size.height > 0) {
+      const minimumTouchSize = 48;
+      const worldUnitsPerCssPixel =
+        (2 * Math.tan(THREE.MathUtils.degToRad(frame.camera.fov) * 0.5)) / size.height;
+      for (const card of ["authorized", "unauthorized"] as const) {
+        const proxy = proxyRefs.current[card];
+        if (!proxy) continue;
+        const distance = frame.camera.position.distanceTo(proxy.position);
+        const minimumWorldExtent = minimumTouchSize * distance * worldUnitsPerCssPixel;
+        const geometry = proxy.geometry as THREE.BoxGeometry;
+        const { width, height, depth } = geometry.parameters;
+        const scaleX = Math.max(1, minimumWorldExtent / Math.max(width, 0.001));
+        const scaleY = Math.max(1, minimumWorldExtent / Math.max(height, 0.001));
+        const scaleZ = Math.max(1, minimumWorldExtent / Math.max(depth, 0.001));
+        if (
+          Math.abs(proxy.scale.x - scaleX) > 0.001 ||
+          Math.abs(proxy.scale.y - scaleY) > 0.001 ||
+          Math.abs(proxy.scale.z - scaleZ) > 0.001
+        ) {
+          proxy.scale.set(scaleX, scaleY, scaleZ);
+        }
+      }
+    }
     const greenLedAnimating = updateLedChannel(ledChannelsRef.current.green, delta);
     const redLedAnimating = updateLedChannel(ledChannelsRef.current.red, delta);
     let active = greenLedAnimating || redLedAnimating;
@@ -1509,7 +1761,7 @@ function RfidWorld(props: Props) {
       currentModel.scene.updateMatrixWorld(true);
       syncComponentProxies(progress);
       if (highlightedAnnotation) {
-        const highlightedObjects = currentModel.targets[highlightedAnnotation];
+        const highlightedObjects = currentModel.targets[highlightedAnnotation as RfidComponentId];
         const highlightedBounds = setBoundsFromObjects(highlightedObjects, highlightedBoundsRef.current, boundsScratchRef.current);
         if (!highlightedBounds.isEmpty() && highlight) highlight.box.copy(highlightedBounds);
       }
@@ -1603,10 +1855,279 @@ function RfidWorld(props: Props) {
       node.position.lerpVectors(animation.from, animation.to, eased);
       node.quaternion.slerpQuaternions(animation.fromQuaternion, animation.toQuaternion, eased);
       syncProxyToCard(card);
-      if (progress >= 1) cardAnimationsRef.current[card] = undefined;
-      else active = true;
+      if (progress >= 1) {
+        if (animation.phase === "scan") {
+          notifyReaderNear(false);
+          onCardScan(card);
+          cardAnimationsRef.current[card] = {
+            start: frame.clock.elapsedTime,
+            delay: 0.16,
+            duration: 0.48,
+            from: node.position.clone(),
+            to: currentModel.cardOrigins[card].clone(),
+            fromQuaternion: node.quaternion.clone(),
+            toQuaternion: currentModel.cardOrientations[card].clone(),
+            phase: "return",
+          };
+          active = true;
+        } else {
+          cardAnimationsRef.current[card] = undefined;
+          if (animation.phase === "return") scanAnimationActiveRef.current = false;
+        }
+      } else active = true;
     }
 
+    if (mode === "portfolio") {
+      annotationElapsedRef.current += delta;
+      const updatePortfolioAnnotations = annotationDirtyRef.current || annotationElapsedRef.current >= 0.1;
+      if (updatePortfolioAnnotations) {
+        annotationDirtyRef.current = false;
+        annotationElapsedRef.current = 0;
+        const width = gl.domElement.clientWidth;
+        const height = gl.domElement.clientHeight;
+        const direction = cameraDirectionRef.current.copy(frame.camera.position);
+        if (controls) direction.sub(controls.target);
+        let view: RfidView;
+        if (Math.abs(direction.y) > Math.max(Math.abs(direction.x), Math.abs(direction.z)) * 1.22) view = "top";
+        else if (direction.z > 0.28) view = "front";
+        else if (direction.z < -0.28) view = "rear";
+        else view = direction.x >= 0 ? "right" : "left";
+
+        const projectedBounds = { left: width, right: 0, top: height, bottom: 0 };
+        setBoundsFromObjects([currentModel.scene], boxRef.current, boundsScratchRef.current);
+        if (!boxRef.current.isEmpty()) {
+          for (let cornerIndex = 0; cornerIndex < 8; cornerIndex++) {
+            pointRef.current.set(
+              cornerIndex & 1 ? boxRef.current.max.x : boxRef.current.min.x,
+              cornerIndex & 2 ? boxRef.current.max.y : boxRef.current.min.y,
+              cornerIndex & 4 ? boxRef.current.max.z : boxRef.current.min.z,
+            );
+            projectionRef.current.copy(pointRef.current).project(frame.camera);
+            const x = (projectionRef.current.x * 0.5 + 0.5) * width;
+            const y = (-projectionRef.current.y * 0.5 + 0.5) * height;
+            projectedBounds.left = Math.min(projectedBounds.left, x);
+            projectedBounds.right = Math.max(projectedBounds.right, x);
+            projectedBounds.top = Math.min(projectedBounds.top, y);
+            projectedBounds.bottom = Math.max(projectedBounds.bottom, y);
+          }
+        }
+        const visibleEntries: Array<{
+          id: RfidAnnotationId;
+          preferredSide: "left" | "right";
+          side: "left" | "right";
+          priority: number;
+          label: HTMLElement;
+          path: SVGPathElement;
+          anchor: SVGCircleElement | null;
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }> = [];
+
+        if (showComponents && width > 0 && height > 0) {
+          for (const annotation of RFID_PORTFOLIO_ANNOTATIONS) {
+            const objects = portfolioTargets[annotation.id];
+            const label = annotationsRef.current.labels.current[annotation.id];
+            const path = annotationsRef.current.paths?.current[annotation.id];
+            const anchor = annotationsRef.current.anchors?.current[annotation.id] ?? null;
+            if (!objects?.length || !label || !path || !annotation.view.includes(view)) continue;
+            setBoundsFromObjects(objects, boxRef.current, boundsScratchRef.current);
+            if (boxRef.current.isEmpty()) continue;
+            boxRef.current.getCenter(pointRef.current);
+            projectionRef.current.copy(pointRef.current).project(frame.camera);
+            if (projectionRef.current.z <= -1 || projectionRef.current.z >= 1
+              || projectionRef.current.x <= -1.12 || projectionRef.current.x >= 1.12
+              || projectionRef.current.y <= -1.12 || projectionRef.current.y >= 1.12) continue;
+
+            pointerNdcRef.current.set(projectionRef.current.x, projectionRef.current.y);
+            const raycaster = annotationRaycasterRef.current;
+            raycaster.setFromCamera(pointerNdcRef.current, frame.camera);
+            const hits = annotationHitsRef.current;
+            const annotationOccluded = (target: THREE.Object3D, targetPoint: THREE.Vector3) => {
+              raycaster.far = Math.max(0, frame.camera.position.distanceTo(targetPoint) - 0.045);
+              hits.length = 0;
+              raycaster.intersectObjects(currentModel.occluders, false, hits);
+              return hits.some((hit) => !isWithin(hit.object, target));
+            };
+            // The front LEDs are a paired annotation. Test both actual LED nodes;
+            // a ray to the midpoint between them often lands on the LCD housing.
+            const frontMounted = view === "front" && (annotation.id === "lcd" || annotation.id === "green-led");
+            const occluded = frontMounted
+              ? false
+              : annotation.id === "green-led"
+              ? objects.every((object) => {
+                  setBoundsFromObjects([object], boxRef.current, boundsScratchRef.current);
+                  if (boxRef.current.isEmpty()) return true;
+                  boxRef.current.getCenter(pointRef.current);
+                  projectionRef.current.copy(pointRef.current).project(frame.camera);
+                  if (projectionRef.current.z <= -1 || projectionRef.current.z >= 1
+                    || Math.abs(projectionRef.current.x) > 1.12 || Math.abs(projectionRef.current.y) > 1.12) return true;
+                  pointerNdcRef.current.set(projectionRef.current.x, projectionRef.current.y);
+                  raycaster.setFromCamera(pointerNdcRef.current, frame.camera);
+                  return annotationOccluded(object, pointRef.current);
+                })
+                : annotationOccluded(objects[0], pointRef.current);
+            if (occluded) continue;
+
+            setBoundsFromObjects(objects, boxRef.current, boundsScratchRef.current);
+            boxRef.current.getCenter(pointRef.current);
+            projectionRef.current.copy(pointRef.current).project(frame.camera);
+            pointerNdcRef.current.set(projectionRef.current.x, projectionRef.current.y);
+            raycaster.setFromCamera(pointerNdcRef.current, frame.camera);
+
+            let priority = annotation.priority;
+            if (activeLed === "green" && annotation.id === "green-led") priority = -2;
+            if (activeLed === "red" && annotation.id === "red-led") priority = -2;
+            visibleEntries.push({
+              id: annotation.id,
+              preferredSide: annotation.side,
+              side: annotation.side,
+              priority,
+              label,
+              path,
+              anchor,
+              x: (projectionRef.current.x * 0.5 + 0.5) * width,
+              y: (-projectionRef.current.y * 0.5 + 0.5) * height,
+              width: label.offsetWidth || 128,
+              height: label.offsetHeight || 34,
+            });
+          }
+        }
+
+        for (const annotation of RFID_PORTFOLIO_ANNOTATIONS) {
+          const label = annotationsRef.current.labels.current[annotation.id];
+          const path = annotationsRef.current.paths?.current[annotation.id];
+          const anchor = annotationsRef.current.anchors?.current[annotation.id];
+          setOverlayDataFlag(label, "visible", "false");
+          setOverlayDataFlag(path, "visible", "false");
+          setOverlayDataFlag(anchor, "visible", "false");
+          setOverlayDataFlag(path, "highlighted", "false");
+          setOverlayDataFlag(label, "highlighted", highlightedAnnotation === annotation.id ? "true" : "false");
+        }
+
+        const compactLayout = width <= 768;
+        const maxLabels = compactLayout ? 4 : width < 1200 ? 5 : 6;
+        const selectedEntries = visibleEntries.sort((left, right) => left.priority - right.priority || left.y - right.y).slice(0, maxLabels);
+        const sideGap = THREE.MathUtils.clamp(width * 0.045, 34, 92);
+        for (const entry of selectedEntries) {
+          const leftX = projectedBounds.left - sideGap - entry.width * 0.5;
+          const rightX = projectedBounds.right + sideGap + entry.width * 0.5;
+          const leftFits = leftX - entry.width * 0.5 >= 8 && leftX + entry.width * 0.5 <= width - 8;
+          const rightFits = rightX - entry.width * 0.5 >= 8 && rightX + entry.width * 0.5 <= width - 8;
+          let nextSide = entry.preferredSide;
+          if (view !== "front") {
+            const leftCost = leftFits ? Math.abs(entry.x - leftX) : Number.POSITIVE_INFINITY;
+            const rightCost = rightFits ? Math.abs(entry.x - rightX) : Number.POSITIVE_INFINITY;
+            nextSide = leftCost <= rightCost ? "left" : "right";
+            const previousSide = annotationSideRef.current[entry.id];
+            if (previousSide && (previousSide === "left" ? leftFits : rightFits)) {
+              const previousCost = previousSide === "left" ? leftCost : rightCost;
+              const candidateCost = nextSide === "left" ? leftCost : rightCost;
+              if (previousCost <= candidateCost + 28) nextSide = previousSide;
+            }
+          }
+          if (!(nextSide === "left" ? leftFits : rightFits)) nextSide = nextSide === "left" ? "right" : "left";
+          if (!(nextSide === "left" ? leftFits : rightFits)) continue;
+          entry.side = nextSide;
+          annotationSideRef.current[entry.id] = nextSide;
+        }
+
+        const showEntry = (entry: (typeof selectedEntries)[number], labelX: number, labelY: number, pathData: string, stagger: number) => {
+          if (entry.label.dataset.entered !== "true") {
+            entry.label.dataset.entered = "true";
+            entry.label.style.setProperty("--entrance-delay", reducedMotion ? "0ms" : `${stagger * 58}ms`);
+            if (!reducedMotion) entry.label.dataset.entering = "true";
+            if (entry.path.dataset.entered !== "true") {
+              entry.path.dataset.entered = "true";
+              entry.path.style.setProperty("--entrance-delay", reducedMotion ? "0ms" : `${stagger * 58}ms`);
+              if (!reducedMotion) entry.path.dataset.entering = "true";
+            }
+            if (entry.anchor && entry.anchor.dataset.entered !== "true") {
+              entry.anchor.dataset.entered = "true";
+              entry.anchor.style.setProperty("--entrance-delay", reducedMotion ? "0ms" : `${stagger * 58}ms`);
+              if (!reducedMotion) entry.anchor.dataset.entering = "true";
+            }
+          }
+          entry.label.style.transform = `translate3d(${labelX}px, ${labelY}px, 0) translate(-50%, -50%)`;
+          if (entry.label.dataset.visible !== "true") entry.label.dataset.visible = "true";
+          entry.path.setAttribute("d", pathData);
+          if (entry.path.dataset.visible !== "true") entry.path.dataset.visible = "true";
+          const isHighlighted = highlightedAnnotation === entry.id ? "true" : "false";
+          if (entry.path.dataset.highlighted !== isHighlighted) entry.path.dataset.highlighted = isHighlighted;
+          if (entry.label.dataset.highlighted !== isHighlighted) entry.label.dataset.highlighted = isHighlighted;
+          if (entry.anchor) {
+            entry.anchor.setAttribute("cx", `${entry.x}px`);
+            entry.anchor.setAttribute("cy", `${entry.y}px`);
+            if (entry.anchor.dataset.visible !== "true") entry.anchor.dataset.visible = "true";
+          }
+        };
+
+        if (compactLayout) {
+          for (const side of ["left", "right"] as const) {
+            const sideEntries = selectedEntries.filter((entry) => entry.side === side).sort((left, right) => left.y - right.y);
+            const candidates = sideEntries.length > 2 ? [sideEntries[0], sideEntries[sideEntries.length - 1]] : sideEntries;
+            candidates.forEach((entry, index) => {
+              if (!entry) return;
+              const isTop = candidates.length === 1 ? entry.y <= (projectedBounds.top + projectedBounds.bottom) * 0.5 : index === 0;
+              const columnX = width * (side === "left" ? 0.22 : 0.78);
+              const halfWidth = entry.width * 0.5;
+              const halfHeight = entry.height * 0.5;
+              const labelY = isTop
+                ? projectedBounds.top - 18 - halfHeight
+                : projectedBounds.bottom + 18 + halfHeight;
+              const fits = columnX - halfWidth >= 8 && columnX + halfWidth <= width - 8
+                && (isTop ? labelY - halfHeight >= 8 : labelY + halfHeight <= height - 8);
+              if (!fits) return;
+              const edgeY = isTop ? labelY + halfHeight + 3 : labelY - halfHeight - 3;
+              const diagonalX = entry.x + (side === "left" ? -1 : 1) * 8;
+              const diagonalY = entry.y + (isTop ? -1 : 1) * 6;
+              const pathData = `M ${entry.x} ${entry.y} L ${diagonalX} ${diagonalY} L ${diagonalX} ${edgeY} L ${columnX} ${edgeY}`;
+              showEntry(entry, columnX, labelY, pathData, index + (side === "right" ? 2 : 0));
+            });
+          }
+        } else {
+          const placed: Array<{ entry: (typeof selectedEntries)[number]; x: number; y: number }> = [];
+          const lineGap = 10;
+          const edgeMargin = 16;
+          for (const side of ["left", "right"] as const) {
+            const sideEntries = selectedEntries.filter((entry) => entry.side === side).sort((left, right) => left.y - right.y);
+            while (sideEntries.reduce((sum, entry) => sum + entry.height, 0) + Math.max(0, sideEntries.length - 1) * lineGap > height - edgeMargin * 2) {
+              const lowestPriority = sideEntries.reduce((worst, entry) => entry.priority > worst.priority ? entry : worst);
+              sideEntries.splice(sideEntries.indexOf(lowestPriority), 1);
+            }
+            let cursor = edgeMargin;
+            const sidePositions = sideEntries.map((entry) => {
+              const y = Math.max(entry.y, cursor + entry.height * 0.5);
+              cursor = y + entry.height * 0.5 + lineGap;
+              return { entry, x: projectedBounds[side] + (side === "left" ? -sideGap : sideGap) + (side === "left" ? -entry.width * 0.5 : entry.width * 0.5), y };
+            });
+            if (sidePositions.length) {
+              const bottom = sidePositions[sidePositions.length - 1];
+              const overflow = bottom.y + bottom.entry.height * 0.5 - (height - edgeMargin);
+              if (overflow > 0) sidePositions.forEach((position) => { position.y -= overflow; });
+              const top = sidePositions[0];
+              const underflow = edgeMargin - (top.y - top.entry.height * 0.5);
+              if (underflow > 0) sidePositions.forEach((position) => { position.y += underflow; });
+              placed.push(...sidePositions);
+            }
+          }
+          placed.forEach(({ entry, x, y }, index) => {
+            const edgeX = entry.side === "left" ? x + entry.width * 0.5 : x - entry.width * 0.5;
+            const outward = entry.side === "left" ? -1 : 1;
+            const diagonalX = entry.x + outward * 12;
+            const verticalOffset = THREE.MathUtils.clamp(y - entry.y, -12, 12);
+            const diagonalY = entry.y + (Math.abs(verticalOffset) < 8
+              ? (entry.y < height * 0.5 ? 10 : -10)
+              : verticalOffset);
+            const pathData = `M ${entry.x} ${entry.y} L ${diagonalX} ${diagonalY} L ${edgeX} ${diagonalY} L ${edgeX} ${y}`;
+            showEntry(entry, x, y, pathData, index);
+          });
+        }
+      }
+    }
+
+    if (mode === "lab") {
     annotationElapsedRef.current += delta;
     const updateAnnotations = annotationDirtyRef.current || annotationElapsedRef.current >= 0.1;
     if (showComponents && updateAnnotations) {
@@ -1721,16 +2242,17 @@ function RfidWorld(props: Props) {
         if (line) line.style.display = "none";
       }
     }
+    }
 
     const sample = activeSampleRef.current;
     const measuredDelta = Number.isFinite(rawDelta) && rawDelta >= 0 ? rawDelta : delta;
-    if (!Number.isFinite(rawDelta) || rawDelta < 0 || rawDelta > 0.25) {
+    if (mode === "lab" && onMetrics && (!Number.isFinite(rawDelta) || rawDelta < 0 || rawDelta > 0.25)) {
       // Demand rendering can leave long gaps at rest. Do not count the first
       // wake-up frame as one giant frame time in the active-scene sample.
       sample.elapsed = 0;
       sample.frames = 0;
       sample.frameMs = 0;
-    } else {
+    } else if (mode === "lab" && onMetrics) {
       sample.elapsed += measuredDelta;
       sample.frames += 1;
       sample.frameMs += measuredDelta * 1000;
@@ -1759,7 +2281,7 @@ function RfidWorld(props: Props) {
       <directionalLight position={[-7, 4.5, -4]} intensity={1.35} color="#70d6c7" />
       <directionalLight position={[1, 5, -8]} intensity={0.85} color="#8bb8ff" />
       <primitive object={model.scene} />
-      {RFID_COMPONENTS.map((component) => (
+      {mode === "lab" && RFID_COMPONENTS.map((component) => (
         <mesh
           key={`component-${component.id}`}
           ref={(mesh) => { componentProxyRefs.current[component.id] = mesh ?? undefined; }}
@@ -1809,6 +2331,11 @@ function RfidWorld(props: Props) {
   );
 }
 
+function RfidWebglFallback({ text, onFallback }: { text: string; onFallback?: () => void }) {
+  useEffect(() => { onFallback?.(); }, [onFallback]);
+  return <div className="rfid-lab-webgl-fallback" role="status">{text}</div>;
+}
+
 export default function RfidScene(props: Props) {
   return (
     <Canvas
@@ -1816,9 +2343,10 @@ export default function RfidScene(props: Props) {
       frameloop="demand"
       dpr={[1, 1.5]}
       camera={{ position: CAMERA_PRESETS.reset.position, fov: 38, near: 0.1, far: 80 }}
-      gl={{ antialias: true, alpha: false, powerPreference: "high-performance", stencil: false, depth: true }}
-      onCreated={({ gl }) => { gl.setClearColor("#071113", 1); gl.info.autoReset = true; }}
-      fallback={<div className="rfid-lab-webgl-fallback" aria-hidden="true">WebGL is unavailable. The accessible scan controls remain available below.</div>}
+      gl={{ antialias: true, alpha: props.mode === "portfolio", powerPreference: "high-performance", stencil: false, depth: true }}
+      onPointerMissed={props.mode === "portfolio" ? () => props.onCanvasMissed?.() : undefined}
+      onCreated={({ gl }) => { gl.setClearColor("#071113", props.mode === "portfolio" ? 0 : 1); gl.info.autoReset = true; }}
+      fallback={<RfidWebglFallback text={props.webglFallbackText ?? "3D is unavailable. Use the controls below to scan a card."} onFallback={props.onWebglFallback} />}
     >
       <Suspense fallback={null}>
         <RfidWorld {...props} />
